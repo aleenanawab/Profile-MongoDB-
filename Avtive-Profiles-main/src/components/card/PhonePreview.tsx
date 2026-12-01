@@ -7,10 +7,13 @@ import { AvtiveDigitalCard } from '@/components/card/AvtiveDigitalCard';
 
 interface PhonePreviewProps {
   profile: ProfileData;
+  userProfiles?: ProfileData[];
   isDark?: boolean;
   canEdit?: boolean;
   isEditing?: boolean;
+  isConnected?: boolean;
   onOpenEdit?: () => void;
+  onCancelEdit?: () => void;
   onOpenShare?: () => void;
   onOpenConnect?: () => void;
   onOpenQRModal?: () => void;
@@ -27,10 +30,13 @@ interface PhonePreviewProps {
 
 export function PhonePreview({ 
   profile, 
+  userProfiles,
   isDark = false,
   canEdit = false,
   isEditing = false,
+  isConnected = false,
   onOpenEdit,
+  onCancelEdit,
   onOpenShare,
   onOpenConnect,
   onOpenQRModal,
@@ -92,11 +98,12 @@ export function PhonePreview({
           <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden scrollbar-none overscroll-contain">
             <AvtiveDigitalCard
               profile={profile}
+              userProfiles={userProfiles}
               canEdit={canEdit}
               isEditing={isEditing}
-              isConnected={false}
-              onOpenEdit={onOpenEdit || (() => {})}
-              onCancelEdit={() => {}}
+              isConnected={isConnected}
+              onOpenEdit={onOpenEdit}
+              onCancelEdit={onCancelEdit}
               onSaveEdits={onSaveEdits}
               onSaveContact={onSaveContact || (() => {})}
               onOpenShare={onOpenShare || (() => {})}
@@ -104,10 +111,10 @@ export function PhonePreview({
               onOpenQRModal={onOpenQRModal || (() => {})}
               onOpenResumeModal={onOpenResumeModal || (() => {})}
               onSelectProject={onSelectProject || (() => {})}
-              onSelectTeamMember={onSelectTeamMember || (() => {})}
-              onViewCompany={onViewCompany || (() => {})}
+              onSelectTeamMember={onSelectTeamMember}
+              onViewCompany={onViewCompany}
               isDark={isDark}
-              viewMode="standard"
+              viewMode="mobile"
               onSelectSection={onSelectSection}
             />
           </div>

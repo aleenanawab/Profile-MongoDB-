@@ -60,13 +60,23 @@ export function SocialLinksSection({
   const isDirty = JSON.stringify(socialsDraft) !== JSON.stringify(snapshot);
 
   const lastProfileIdRef = React.useRef(profile.id);
+  const wasEditingRef = React.useRef(isEditing);
   React.useEffect(() => {
     const isProfileSwitch = profile.id !== lastProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasEditingRef.current && !isEditing;
+    wasEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastProfileIdRef.current = profile.id;
       const next = getInitialSocials(profile);
-      setSocialsDraft(next);
-      setSnapshot(next);
+      if (isProfileSwitch || exitedEdit || JSON.stringify(next) !== JSON.stringify(snapshot)) {
+        setSocialsDraft(next);
+        setSnapshot(next);
+      }
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(undefined);
+      }
       return;
     }
 
@@ -77,7 +87,7 @@ export function SocialLinksSection({
         setSnapshot(incoming);
       }
     }
-  }, [profile.id, profile.socials, profile.socialLinks, isDirty, snapshot]);
+  }, [isEditing, profile.id, profile.socials, profile.socialLinks, isDirty, snapshot]);
 
   const handleSave = async () => {
     setSaveStatus('saving');
@@ -129,6 +139,12 @@ export function SocialLinksSection({
     }
   };
 
+  const syncSocials = (next: SocialLink[]) => {
+    setSocialsDraft(next);
+    onUpdateField?.('socials', next);
+    onUpdateField?.('socialLinks', next);
+  };
+
   const handleAddLink = () => {
     const newLink: SocialLink = {
       platform: 'website',
@@ -136,15 +152,15 @@ export function SocialLinksSection({
       label: 'Portfolio',
       visible: true
     };
-    setSocialsDraft((prev) => [...prev, newLink]);
+    syncSocials([...socialsDraft, newLink]);
   };
 
   const handleUpdateLink = (index: number, updates: Partial<SocialLink>) => {
-    setSocialsDraft((prev) => prev.map((link, idx) => (idx === index ? { ...link, ...updates } : link)));
+    syncSocials(socialsDraft.map((link, idx) => (idx === index ? { ...link, ...updates } : link)));
   };
 
   const handleRemoveLink = (index: number) => {
-    setSocialsDraft((prev) => prev.filter((_, idx) => idx !== index));
+    syncSocials(socialsDraft.filter((_, idx) => idx !== index));
   };
 
   const renderedLinks = isEditing

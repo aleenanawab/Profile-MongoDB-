@@ -6,6 +6,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { Sun, Moon, LogIn, UserPlus, LogOut, LayoutGrid, Edit3 } from 'lucide-react';
 import { usePortfolioTheme } from '@/context/ThemeContext';
 import { UserSession, ProfileData } from '@/types/profile';
+import { safeParseJsonResponse } from '@/lib/utils';
 
 export function AvtivePlatformHeader() {
   const router = useRouter();
@@ -19,9 +20,9 @@ export function AvtivePlatformHeader() {
 
   const fetchSession = async () => {
     try {
-      const res = await fetch('/api/auth/me');
-      const data = await res.json();
-      if (data.user) {
+      const res = await fetch('/api/auth/me', { cache: 'no-store' });
+      const { data } = await safeParseJsonResponse(res);
+      if (res.ok && data?.user) {
         setUser(data.user);
         setProfile(data.profile || null);
         setProfiles(data.profiles || []);

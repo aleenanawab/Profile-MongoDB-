@@ -47,6 +47,7 @@ import {
   getProfileLandingDestination
 } from '../src/lib/auth';
 import { DESKTOP_SIDEBAR_SECTIONS } from '../src/components/profiles/DesktopProfileSidebar';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '../src/lib/utils';
 
 async function runTestSuite() {
   console.log('====================================================');
@@ -707,6 +708,55 @@ async function runTestSuite() {
     recordPass('Section navigation menu generated from shared section config with zero drift');
   } catch (err) {
     recordFail('Section navigation menu generated from shared section config with zero drift', err);
+  }
+
+  // ──────────────────────────────────────────────────────────
+  // TEST GROUP 12: SAFE JSON RESPONSE PARSING & ERROR MESSAGES
+  // ──────────────────────────────────────────────────────────
+  console.log('\n--- TEST GROUP 12: Safe API Response Parsing ---');
+
+  try {
+    const html404 = await safeParseJsonResponse({
+      headers: { get: (k: string) => (k.toLowerCase() === 'content-type' ? 'text/html; charset=utf-8' : null) },
+      text: async () => '<!DOCTYPE html><html><body>404 Not Found</body></html>'
+    });
+    assert.strictEqual(html404.isJson, false);
+    assert.strictEqual(html404.data, null);
+
+    const validJson = await safeParseJsonResponse<{ error: string }>({
+      headers: { get: (k: string) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) },
+      text: async () => '{"error":"Invalid email or password."}'
+    });
+    assert.strictEqual(validJson.isJson, true);
+    assert.strictEqual(validJson.data?.error, 'Invalid email or password.');
+
+    const brokenJson = await safeParseJsonResponse({
+      headers: { get: (k: string) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) },
+      text: async () => '{"broken":'
+    });
+    assert.strictEqual(brokenJson.isJson, false);
+    assert.strictEqual(brokenJson.data, null);
+
+    assert.strictEqual(
+      resolveApiErrorMessage({ status: 404 }, null, 'Fallback'),
+      'Requested service endpoint was not found (404). Please refresh the page or restart the server.'
+    );
+    assert.strictEqual(
+      resolveApiErrorMessage({ status: 502 }, null, 'Fallback'),
+      'A server error occurred. Please try again in a few moments.'
+    );
+    assert.strictEqual(
+      resolveApiErrorMessage({ status: 401 }, null, 'Fallback', { 401: 'Bad credentials' }),
+      'Bad credentials'
+    );
+    assert.strictEqual(
+      resolveApiErrorMessage({ status: 401 }, { error: 'Server msg' }, 'Fallback', { 401: 'Bad credentials' }),
+      'Server msg'
+    );
+
+    recordPass('safeParseJsonResponse and resolveApiErrorMessage handle HTML/malformed/JSON error responses cleanly');
+  } catch (err) {
+    recordFail('safeParseJsonResponse and resolveApiErrorMessage handle HTML/malformed/JSON error responses cleanly', err);
   }
 
 

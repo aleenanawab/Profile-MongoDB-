@@ -29,7 +29,8 @@ import {
   Network,
   Compass,
   Star,
-  Palette
+  Palette,
+  FileText
 } from 'lucide-react';
 import { ProfileData, normalizeProfileType } from '@/types/profile';
 import { ThemeConfig, getThemeConfig } from '@/components/ui/themeStyles';
@@ -73,7 +74,7 @@ export function ProfileSectionTabBar({
     const visibility = profile.sectionVisibility || {};
 
     const isVisible = (key: string): boolean => {
-      if (isEditing || canEdit) return true;
+      if (isEditing) return true;
       return isCanonicalSectionVisible(visibility, sharing, key);
     };
 
@@ -93,7 +94,10 @@ export function ProfileSectionTabBar({
         baseTabs.push({ key: 'customFields', label: 'Highlights', icon: Tag });
       }
       baseTabs.push({ key: 'virtualCard', label: 'Virtual Card', icon: CreditCard });
-      if (isEditing || canEdit) {
+      if (profile.resumeUrl || isEditing) {
+        baseTabs.push({ key: 'resume', label: 'CV / Resume', icon: FileText });
+      }
+      if (isEditing) {
         baseTabs.push({ key: 'backgrounds', label: 'Themes', icon: Palette });
       }
     } else {
@@ -124,7 +128,10 @@ export function ProfileSectionTabBar({
         baseTabs.push({ key: 'customFields', label: 'Custom Fields', icon: Tag });
       }
       baseTabs.push({ key: 'virtualCard', label: 'Virtual Card', icon: CreditCard });
-      if (isEditing || canEdit) {
+      if (profile.resumeUrl || isEditing) {
+        baseTabs.push({ key: 'resume', label: 'CV / Resume', icon: FileText });
+      }
+      if (isEditing) {
         baseTabs.push({ key: 'backgrounds', label: 'Themes', icon: Palette });
       }
     }

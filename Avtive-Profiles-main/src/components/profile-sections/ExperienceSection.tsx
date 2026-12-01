@@ -39,13 +39,23 @@ export function ExperienceSection({
   const isDirty = JSON.stringify(experiencesDraft) !== JSON.stringify(snapshot);
 
   const lastProfileIdRef = React.useRef(profile.id);
+  const wasEditingRef = React.useRef(isEditing);
   React.useEffect(() => {
     const isProfileSwitch = profile.id !== lastProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasEditingRef.current && !isEditing;
+    wasEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastProfileIdRef.current = profile.id;
       const next = getInitialExperiences(profile);
-      setExperiencesDraft(next);
-      setSnapshot(next);
+      if (isProfileSwitch || exitedEdit || JSON.stringify(next) !== JSON.stringify(snapshot)) {
+        setExperiencesDraft(next);
+        setSnapshot(next);
+      }
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(undefined);
+      }
       return;
     }
 
@@ -56,7 +66,7 @@ export function ExperienceSection({
         setSnapshot(incoming);
       }
     }
-  }, [profile.id, profile.experiences, profile.experience, isDirty, snapshot]);
+  }, [isEditing, profile.id, profile.experiences, profile.experience, isDirty, snapshot]);
 
   const handleSave = async () => {
     setSaveStatus('saving');

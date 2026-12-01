@@ -2,20 +2,21 @@
 
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { 
-  ArrowLeft, 
-  Camera, 
-  Loader2, 
-  AlertCircle, 
-  Save, 
-  User, 
-  Tag, 
-  Briefcase, 
-  Building2, 
-  FileText 
+import {
+  ArrowLeft,
+  Camera,
+  Loader2,
+  AlertCircle,
+  Save,
+  User,
+  Tag,
+  Briefcase,
+  Building2,
+  FileText
 } from 'lucide-react';
 import { ProfileType, ProfileTheme, normalizeProfileType } from '@/types/profile';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 
 const PRESET_AVATARS = [
   'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=600&auto=format&fit=crop',
@@ -52,8 +53,9 @@ function DetailsStepContent() {
 
   useEffect(() => {
     fetch('/api/auth/me')
-      .then((res) => res.json())
+      .then((res) => (res.ok ? safeParseJsonResponse(res).then((r) => r.data) : null))
       .then((data) => {
+        if (!data) return;
         if (data.user && data.onboardingCompleted && data.hasProfile) {
           const targetSlug = data.profileSlug || data.profiles?.[0]?.slug || data.profile?.slug || data.profile?.id || data.user.id;
           if (targetSlug) {
@@ -68,7 +70,7 @@ function DetailsStepContent() {
           setAvatar(data.user.avatar);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [fullName, router]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -142,15 +144,17 @@ function DetailsStepContent() {
         })
       });
 
-      const data = await res.json();
+      const { data } = await safeParseJsonResponse(res);
 
       if (!res.ok) {
-        setErrorMessage(data.error || 'Failed to create profile. Please try again.');
+        setErrorMessage(
+          resolveApiErrorMessage(res, data, 'Failed to create profile. Please try again.')
+        );
         setIsLoading(false);
         return;
       }
 
-      const targetId = data.profile?.slug || data.profile?.id;
+      const targetId = data?.profile?.slug || data?.profile?.id;
       if (targetId) {
         try {
           if (data.profile) {
@@ -163,7 +167,7 @@ function DetailsStepContent() {
             }
           }
           localStorage.setItem('avtive_returning_user', 'true');
-        } catch {}
+        } catch { }
         window.location.href = `/profile/${encodeURIComponent(targetId)}`;
       } else {
         window.location.href = '/my-profile';
@@ -195,7 +199,7 @@ function DetailsStepContent() {
           <div className="w-full h-full bg-gradient-to-r from-slate-800 to-slate-900" />
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-[#0A101E] via-transparent to-black/20" />
-        
+
         {/* Minimalist Cover Photo Edit Button */}
         <button
           type="button"
@@ -210,10 +214,10 @@ function DetailsStepContent() {
 
       {/* MAIN CONTENT CANVAS WITH GENEROUS WHITESPACE */}
       <div className="flex-1 w-full max-w-4xl mx-auto px-6 sm:px-10 pb-8 space-y-6">
-        
+
         {/* Profile Identity Bar */}
         <div className="flex items-end justify-between gap-4 -mt-12 sm:-mt-14 relative z-10">
-          
+
           <div className="flex items-end gap-4">
             {/* Avatar with Camera Icon Overlay */}
             <div className="relative w-22 h-22 sm:w-26 sm:h-26 rounded-full overflow-hidden border-4 border-white dark:border-[#070D1A] bg-slate-100 dark:bg-slate-800 shadow-xl shrink-0 group">
@@ -282,9 +286,9 @@ function DetailsStepContent() {
 
         {/* Minimalist Details Form Fields */}
         <div className="p-6 rounded-3xl bg-white dark:bg-[#111111] border border-zinc-200 dark:border-zinc-800 space-y-4 shadow-xs">
-          
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            
+
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                 <Tag className="w-3.5 h-3.5 text-zinc-900 dark:text-zinc-100" />
@@ -316,7 +320,7 @@ function DetailsStepContent() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            
+
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                 <Briefcase className="w-3.5 h-3.5 text-zinc-900 dark:text-zinc-100" />
@@ -374,12 +378,17 @@ function DetailsStepContent() {
   const mobileView = (
     <div className="w-full flex-1 flex flex-col justify-between text-left">
       <div>
-        
+
         {/* Full-width Cover Photo at top of mobile screen */}
         <div className="relative w-full h-24 overflow-hidden bg-slate-900">
           <img src={coverImage} alt="Cover" className="w-full h-full object-cover" />
+          {coverImage && coverImage.trim() ? (
+            <img src={coverImage} alt="Cover" className="w-full h-full object-cover" />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-r from-slate-800 to-slate-900" />
+          )}
           <div className="absolute inset-0 bg-gradient-to-t from-[#050913] via-transparent to-black/20" />
-          
+
           <button
             type="button"
             onClick={handleBack}
@@ -395,6 +404,13 @@ function DetailsStepContent() {
         <div className="px-4 -mt-8 flex items-end justify-between mb-3">
           <div className="relative w-14 h-14 rounded-full overflow-hidden border-2 border-[#050913] bg-slate-800 shadow-md">
             <img src={avatar} alt="Avatar" className="w-full h-full object-cover" />
+            {avatar && avatar.trim() ? (
+              <img src={avatar} alt="Avatar" className="w-full h-full object-cover" />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-slate-400">
+                <User className="w-6 h-6" />
+              </div>
+            )}
           </div>
           <button
             type="button"

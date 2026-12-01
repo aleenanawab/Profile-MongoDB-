@@ -30,6 +30,7 @@ import {
   ExternalMediaProvider
 } from '@/types/profile';
 import { ThemeConfig } from '@/components/ui/themeStyles';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 
 interface ProfileIntroductionMediaProps {
   profile: ProfileData;
@@ -281,8 +282,8 @@ export function ProfileIntroductionMediaSection({
       const audioExt = baseAudioMime.includes('ogg')
         ? 'ogg'
         : baseAudioMime.includes('mp4') || baseAudioMime.includes('m4a')
-        ? 'm4a'
-        : 'webm';
+          ? 'm4a'
+          : 'webm';
       const audioFile = new File([audioBlob], `voice_intro_${Date.now()}.${audioExt}`, {
         type: baseAudioMime
       });
@@ -298,12 +299,16 @@ export function ProfileIntroductionMediaSection({
         body: formData
       });
 
+      const { data } = await safeParseJsonResponse(res);
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `Upload failed with status ${res.status}`);
+        throw new Error(
+          resolveApiErrorMessage(res, data, `Upload failed with status ${res.status}`)
+        );
       }
 
-      const data = await res.json();
+      if (!data?.url) {
+        throw new Error('Upload response did not include a media URL.');
+      }
       const permanentUrl = data.url;
       const publicId = data.publicId;
 
@@ -348,12 +353,16 @@ export function ProfileIntroductionMediaSection({
         body: formData
       });
 
+      const { data } = await safeParseJsonResponse(res);
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `Upload failed with status ${res.status}`);
+        throw new Error(
+          resolveApiErrorMessage(res, data, `Upload failed with status ${res.status}`)
+        );
       }
 
-      const data = await res.json();
+      if (!data?.url) {
+        throw new Error('Upload response did not include a media URL.');
+      }
       const permanentUrl = data.url;
       const publicId = data.publicId;
 
@@ -588,7 +597,7 @@ export function ProfileIntroductionMediaSection({
             )}
 
             {/* 2. Direct Video Playback */}
-            {media.type === 'video' && (
+            {media.type === 'video' && media.url && media.url.trim() && (
               <div className="relative rounded-xl overflow-hidden bg-black max-w-md mx-auto aspect-video shadow-md">
                 <video
                   src={media.url}
@@ -617,7 +626,7 @@ export function ProfileIntroductionMediaSection({
                     onClick={() => setIsPlayingExternal(true)}
                     className="w-full h-full relative cursor-pointer group flex items-center justify-center overflow-hidden"
                   >
-                    {media.thumbnailUrl ? (
+                    {media.thumbnailUrl && media.thumbnailUrl.trim() ? (
                       <img
                         src={media.thumbnailUrl}
                         alt="Video thumbnail"

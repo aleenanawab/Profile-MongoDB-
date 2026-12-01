@@ -5,6 +5,7 @@ import { ArrowRight, Users, Plus, X } from 'lucide-react';
 import { ProfileData, TeamMemberItem } from '@/types/profile';
 import { ThemeConfig, getThemeConfig } from '@/components/ui/themeStyles';
 import { FormLabel, FormInput, SectionSaveBar } from '@/components/ui/formControls';
+import { DEFAULT_AVATAR } from '@/lib/defaultImages';
 
 import { TeamLanyardRail } from '@/components/ui/team-lanyard-rail';
 
@@ -37,13 +38,23 @@ export function TeamSection({
   const isDirty = JSON.stringify(teamDraft) !== JSON.stringify(snapshot);
 
   const lastProfileIdRef = React.useRef(profile.id);
+  const wasEditingRef = React.useRef(isEditing);
   React.useEffect(() => {
     const isProfileSwitch = profile.id !== lastProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasEditingRef.current && !isEditing;
+    wasEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastProfileIdRef.current = profile.id;
       const next = profile.teamMembers || [];
-      setTeamDraft(next);
-      setSnapshot(next);
+      if (isProfileSwitch || exitedEdit || JSON.stringify(next) !== JSON.stringify(snapshot)) {
+        setTeamDraft(next);
+        setSnapshot(next);
+      }
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(undefined);
+      }
       return;
     }
 
@@ -54,7 +65,7 @@ export function TeamSection({
         setSnapshot(incoming);
       }
     }
-  }, [profile.id, profile.teamMembers, isDirty, snapshot]);
+  }, [isEditing, profile.id, profile.teamMembers, isDirty, snapshot]);
 
   const handleSave = async () => {
     setSaveStatus('saving');
@@ -94,20 +105,26 @@ export function TeamSection({
       name: 'Team Member',
       role: 'Role / Title',
       department: 'Department',
-      avatar: '/images/default-avatar.png',
+      avatar: DEFAULT_AVATAR,
       bio: '',
       email: '',
       status: 'ACTIVE'
     };
-    setTeamDraft((prev) => [newMember, ...prev]);
+    const next = [newMember, ...teamDraft];
+    setTeamDraft(next);
+    onUpdateField?.('teamMembers', next);
   };
 
   const handleUpdateMember = (id: string, updates: Partial<TeamMemberItem>) => {
-    setTeamDraft((prev) => prev.map((m) => (m.id === id ? { ...m, ...updates } : m)));
+    const next = teamDraft.map((m) => (m.id === id ? { ...m, ...updates } : m));
+    setTeamDraft(next);
+    onUpdateField?.('teamMembers', next);
   };
 
   const handleRemoveMember = (id: string) => {
-    setTeamDraft((prev) => prev.filter((m) => m.id !== id));
+    const next = teamDraft.filter((m) => m.id !== id);
+    setTeamDraft(next);
+    onUpdateField?.('teamMembers', next);
   };
 
   return (
@@ -239,16 +256,20 @@ export function TeamSection({
                           window.location.href = `/profile/${encodeURIComponent(member.profileId)}`;
                         }
                       }}
-                      className={`flex items-center justify-between gap-2 ${
-                        isLinked || onSelectTeamMember ? 'cursor-pointer' : ''
-                      }`}
+                      className={`flex items-center justify-between gap-2 ${isLinked || onSelectTeamMember ? 'cursor-pointer' : ''
+                        }`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <div className="relative shrink-0">
                           <img
-                            src={member.avatar || '/images/default-avatar.png'}
-                            alt={member.name}
-                            onError={(e) => { e.currentTarget.src = '/images/default-avatar.png'; }}
+                            src={(member.avatar && member.avatar.trim()) || DEFAULT_AVATAR}
+                            alt={member.name || 'Team Member'}
+                            onError={(e) => {
+                              if (!e.currentTarget.dataset.fallbackApplied) {
+                                e.currentTarget.dataset.fallbackApplied = '1';
+                                e.currentTarget.src = DEFAULT_AVATAR;
+                              }
+                            }}
                             className={`w-11 h-11 @md:w-12 @md:h-12 rounded-full object-cover border-2 ${theme.cardBorder} shadow-xs bg-slate-100 dark:bg-zinc-800`}
                           />
                           {isPending && (

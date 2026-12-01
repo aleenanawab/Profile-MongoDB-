@@ -150,12 +150,12 @@ export function HeaderNav({
 
         {/* Right Controls: Viewport Switcher, Edit/Share (Preview), Theme Toggle, and Logout */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0 min-w-0">
-          {/* Desktop / Mobile View Switcher (Available in Desktop Header for All Public Profile Viewers) */}
-          {!isEditing && !isSharing && onToggleViewMode && (
+          {/* Desktop / Mobile View Switcher (Persistent across Preview, Edit, and Share) */}
+          {onToggleViewMode && (
             <div
               role="group"
               aria-label="Profile preview viewport"
-              className={`hidden sm:inline-flex items-center p-0.5 rounded-xl border ${theme.cardBorder} ${theme.cardBg} shadow-2xs shrink-0`}
+              className={`inline-flex items-center p-0.5 rounded-xl border ${theme.cardBorder} ${theme.cardBg} shadow-2xs shrink-0`}
             >
               <button
                 type="button"
@@ -164,9 +164,9 @@ export function HeaderNav({
                 aria-pressed={viewMode === 'desktop'}
                 title="Desktop View"
                 data-testid="desktop-view-toggle"
-                className={`h-9 min-h-[36px] px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0 ${viewMode === 'desktop'
-                    ? `${theme.btnPrimary} shadow-xs`
-                    : `${theme.textSecondary} hover:opacity-90`
+                className={`h-8 sm:h-9 min-h-[34px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0 ${viewMode === 'desktop'
+                  ? `${theme.btnPrimary} shadow-xs`
+                  : `${theme.textSecondary} hover:opacity-90`
                   }`}
               >
                 <Tv className="w-3.5 h-3.5 shrink-0" />
@@ -179,9 +179,9 @@ export function HeaderNav({
                 aria-pressed={viewMode === 'mobile'}
                 title="Mobile View"
                 data-testid="mobile-view-toggle"
-                className={`h-9 min-h-[36px] px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0 ${viewMode === 'mobile'
-                    ? `${theme.btnPrimary} shadow-xs`
-                    : `${theme.textSecondary} hover:opacity-90`
+                className={`h-8 sm:h-9 min-h-[34px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0 ${viewMode === 'mobile'
+                  ? `${theme.btnPrimary} shadow-xs`
+                  : `${theme.textSecondary} hover:opacity-90`
                   }`}
               >
                 <Smartphone className="w-3.5 h-3.5 shrink-0" />
@@ -195,7 +195,7 @@ export function HeaderNav({
             <button
               type="button"
               onClick={onOpenEdit}
-              className={`min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-xl ${theme.cardBg} hover:opacity-90 ${theme.textPrimary} border ${theme.cardBorder} transition-colors shadow-2xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 text-xs font-semibold`}
+              className={`min-h-[36px] sm:min-h-[44px] min-w-[36px] sm:min-w-[44px] px-2 sm:px-3 rounded-xl ${theme.cardBg} hover:opacity-90 ${theme.textPrimary} border ${theme.cardBorder} transition-colors shadow-2xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 text-xs font-semibold`}
               title="Edit Profile"
               aria-label="Edit Profile"
             >
@@ -244,7 +244,7 @@ export function HeaderNav({
             <button
               type="button"
               onClick={onToggleTheme}
-              className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl ${theme.cardBg} hover:opacity-90 ${theme.textPrimary} border ${theme.cardBorder} transition-colors shadow-2xs shrink-0 cursor-pointer flex items-center justify-center active:scale-95`}
+              className={`w-9 h-9 sm:w-11 sm:h-11 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-xl ${theme.cardBg} hover:opacity-90 ${theme.textPrimary} border ${theme.cardBorder} transition-colors shadow-2xs shrink-0 cursor-pointer flex items-center justify-center active:scale-95`}
               title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
               aria-label="Toggle Theme"
             >
@@ -261,7 +261,7 @@ export function HeaderNav({
             <button
               type="button"
               onClick={onOpenShare}
-              className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl ${theme.btnPrimary} font-bold text-xs shadow-xs transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
+              className={`w-9 h-9 sm:w-11 sm:h-11 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-xl ${theme.btnPrimary} font-bold text-xs shadow-xs transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
               title="Share Profile"
               aria-label="Share Profile"
             >
@@ -274,7 +274,7 @@ export function HeaderNav({
             <button
               type="button"
               onClick={onLogout}
-              className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border ${theme.cardBorder} ${theme.cardBg} hover:opacity-85 ${theme.textPrimary} font-bold text-xs shadow-2xs transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
+              className={`w-9 h-9 sm:w-11 sm:h-11 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-xl border ${theme.cardBorder} ${theme.cardBg} hover:opacity-85 ${theme.textPrimary} font-bold text-xs shadow-2xs transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
               title="Sign Out"
               aria-label="Logout"
             >

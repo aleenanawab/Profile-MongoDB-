@@ -30,7 +30,12 @@ export interface DualScreenWorkspaceProps {
   isSaving?: boolean;
   showWindowHeader?: boolean;
   stageBackgroundStyle?: React.CSSProperties;
+  desktopSurfaceTransparent?: boolean;
+  backToWorkspaceLabel?: string;
   hideMobilePreview?: boolean;
+  fillContainer?: boolean;
+  mobileActiveView?: 'editor' | 'preview';
+  onMobileActiveViewChange?: (view: 'editor' | 'preview') => void;
 }
 
 export function DualScreenWorkspace({
@@ -41,10 +46,23 @@ export function DualScreenWorkspace({
   className = '',
   showWindowHeader = true,
   stageBackgroundStyle,
-  hideMobilePreview = false
+  desktopSurfaceTransparent = false,
+  backToWorkspaceLabel = 'Back to Editor',
+  hideMobilePreview = false,
+  fillContainer = false,
+  mobileActiveView: controlledMobileActiveView,
+  onMobileActiveViewChange
 }: DualScreenWorkspaceProps) {
   const { isDark, toggleDarkMode } = usePortfolioTheme();
-  const [mobileActiveView, setMobileActiveView] = useState<'editor' | 'preview'>('editor');
+  const [internalMobileActiveView, setInternalMobileActiveView] = useState<'editor' | 'preview'>('editor');
+  const mobileActiveView = controlledMobileActiveView ?? internalMobileActiveView;
+  const setMobileActiveView = (view: 'editor' | 'preview') => {
+    if (onMobileActiveViewChange) {
+      onMobileActiveViewChange(view);
+    } else {
+      setInternalMobileActiveView(view);
+    }
+  };
 
   const handleLogout = async () => {
     try {
@@ -62,7 +80,10 @@ export function DualScreenWorkspace({
   return (
     <div
       style={stageBackgroundStyle}
-      className={`w-full min-h-[100vh] min-h-[100dvh] h-[100vh] h-[100dvh] max-h-[100dvh] flex flex-col justify-start ${stageBackgroundStyle ? 'bg-transparent' : 'bg-white dark:bg-black'} text-zinc-950 dark:text-zinc-100 font-sans selection:bg-zinc-900/20 dark:selection:bg-white/25 transition-colors duration-200 overflow-hidden box-border pt-[max(0rem,env(safe-area-inset-top))] pb-[max(0rem,env(safe-area-inset-bottom))] pl-[max(0rem,env(safe-area-inset-left))] pr-[max(0rem,env(safe-area-inset-right))] ${className}`}
+      className={`w-full ${fillContainer
+          ? 'flex-1 h-full min-h-0 max-h-full pb-[max(0rem,env(safe-area-inset-bottom))]'
+          : 'min-h-[100vh] min-h-[100dvh] h-[100vh] h-[100dvh] max-h-[100dvh] pt-[max(0rem,env(safe-area-inset-top))] pb-[max(0rem,env(safe-area-inset-bottom))]'
+        } flex flex-col justify-start ${stageBackgroundStyle ? 'bg-transparent' : 'bg-white dark:bg-black'} text-zinc-950 dark:text-zinc-100 font-sans selection:bg-zinc-900/20 dark:selection:bg-white/25 transition-colors duration-200 overflow-hidden box-border pl-[max(0rem,env(safe-area-inset-left))] pr-[max(0rem,env(safe-area-inset-right))] ${className}`}
     >
 
       {/* ────────────────────────────────────────────────────────────────────────── */}
@@ -76,7 +97,11 @@ export function DualScreenWorkspace({
         <section
           aria-label="Desktop Working Screen"
           className={`${!hideMobilePreview && mobileActiveView === 'preview' ? 'hidden xl:flex' : 'flex'
-            } flex-1 h-full min-h-0 w-full min-w-0 ${hideMobilePreview ? 'max-w-[1100px]' : 'max-w-[1240px]'} flex-col rounded-none sm:rounded-2xl lg:rounded-3xl border-0 sm:border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] shadow-none sm:shadow-xl shadow-black/5 dark:shadow-2xl dark:shadow-black/60 overflow-hidden transition-colors box-border relative`}
+            } flex-1 h-full min-h-0 w-full min-w-0 ${hideMobilePreview ? 'max-w-[1100px]' : 'max-w-[1240px]'} flex-col ${
+              desktopSurfaceTransparent
+                ? 'rounded-none sm:rounded-2xl lg:rounded-3xl border-0 bg-transparent shadow-none'
+                : 'rounded-none sm:rounded-2xl lg:rounded-3xl border-0 sm:border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] shadow-none sm:shadow-xl shadow-black/5 dark:shadow-2xl dark:shadow-black/60'
+            } overflow-hidden transition-colors box-border relative`}
         >
           {/* Desktop Browser Window Header Frame */}
           {showWindowHeader && (
@@ -145,69 +170,77 @@ export function DualScreenWorkspace({
           )}
 
           {/* Desktop Screen Canvas Workspace */}
-          <div className="flex-1 h-full min-h-0 w-full overflow-hidden flex flex-col bg-zinc-50 dark:bg-black transition-colors box-border">
+          <div
+            className={`flex-1 h-full min-h-0 w-full overflow-hidden flex flex-col ${
+              desktopSurfaceTransparent ? 'bg-transparent' : 'bg-zinc-50 dark:bg-black'
+            } transition-colors box-border`}
+          >
             {desktopContent}
           </div>
         </section>
 
         {/* ======================================================================= */}
         {/* SCREEN 2: MOBILE WORKING SCREEN (Exact 375×667 Smartphone Chassis)      */}
-        {/* Shown alongside working screen on desktop (>= xl) in preview mode       */}
+        {/* Shown alongside working screen on desktop (>= xl)                       */}
         {/* ======================================================================= */}
         {!hideMobilePreview && (
-        <aside
-          aria-label="Mobile Working Screen"
-          className={`${mobileActiveView === 'preview' ? 'flex' : 'hidden xl:flex'
-            } w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] min-w-0 shrink-0 flex-col items-center justify-start sticky top-2 sm:top-3 lg:top-4 self-center xl:self-start box-border transition-colors my-auto`}
-        >
-          {/* Mobile Floating Back-to-Editor Banner (< xl only) */}
-          <div className="xl:hidden flex items-center justify-between w-full px-2 py-1.5 mb-1.5">
-            <div className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300 font-medium">
-              <Smartphone className="w-3.5 h-3.5 text-zinc-900 dark:text-white shrink-0" />
-              <span>Mobile Phone Preview</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMobileActiveView('editor')}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
-              aria-label="Back to Editor"
-            >
-              <Tv className="w-4 h-4 text-zinc-900 dark:text-white shrink-0" />
-              <span>Back to Editor</span>
-            </button>
-          </div>
-
-          {/* Smartphone Chassis Frame (Responsive, fits viewport height at 100% zoom) */}
-          <div className="w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] h-[min(667px,calc(100dvh-2rem))] sm:h-[min(667px,calc(100dvh-2.5rem))] rounded-[32px] sm:rounded-[38px] 2xl:rounded-[40px] border-[5px] sm:border-[6px] border-zinc-300 dark:border-zinc-800 bg-white dark:bg-black shadow-xl shadow-black/10 dark:shadow-2xl dark:shadow-black/80 flex flex-col overflow-hidden relative ring-1 ring-black/5 dark:ring-white/10 transition-colors box-border">
-
-            {/* Phone Top Notch / Dynamic Island + 9:41 Status Bar */}
-            <div className="w-full bg-zinc-100 dark:bg-black pt-2 px-4 pb-1 flex items-center justify-between text-[11px] font-mono font-semibold text-zinc-700 dark:text-zinc-300 shrink-0 border-b border-zinc-200 dark:border-zinc-800 select-none transition-colors">
-              <span>9:41</span>
-              {/* Dynamic Island Pill */}
-              <div className="w-20 h-4 rounded-full bg-slate-900 dark:bg-black border border-slate-700 dark:border-white/10 flex items-center justify-center">
-                <span className="w-2 h-2 rounded-full bg-slate-800 dark:bg-slate-900 border border-slate-600 dark:border-white/20" />
+          <aside
+            aria-label="Mobile Working Screen"
+            className={`${mobileActiveView === 'preview' ? 'flex' : 'hidden xl:flex'
+              } w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] min-w-0 shrink-0 flex-col items-center justify-start sticky top-2 sm:top-3 lg:top-4 self-center xl:self-start box-border transition-colors ${fillContainer ? 'my-1 xl:my-0 max-h-full' : 'my-auto'
+              }`}
+          >
+            {/* Mobile Floating Back-to-Workspace Banner (< xl only) */}
+            <div className="xl:hidden flex items-center justify-between w-full px-2 py-1.5 mb-1.5">
+              <div className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300 font-medium">
+                <Smartphone className="w-3.5 h-3.5 text-zinc-900 dark:text-white shrink-0" />
+                <span>Mobile Phone Preview</span>
               </div>
-              <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
-                <Signal className="w-3 h-3" />
-                <Wifi className="w-3 h-3" />
-                <Battery className="w-3.5 h-3.5" />
+              <button
+                type="button"
+                onClick={() => setMobileActiveView('editor')}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-900 text-zinc-950 dark:text-white border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
+                aria-label="Back to Editor"
+              >
+                <Tv className="w-4 h-4 text-zinc-900 dark:text-white shrink-0" />
+                <span>{backToWorkspaceLabel}</span>
+              </button>
+            </div>
+
+            {/* Smartphone Chassis Frame (Responsive, fits viewport height at 100% zoom) */}
+            <div className={`w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] ${fillContainer
+                ? 'h-[min(667px,calc(100dvh-10.25rem))] xl:h-[min(667px,calc(100dvh-8.75rem))]'
+                : 'h-[min(667px,calc(100dvh-2rem))] sm:h-[min(667px,calc(100dvh-2.5rem))]'
+              } rounded-[32px] sm:rounded-[38px] 2xl:rounded-[40px] border-[5px] sm:border-[6px] border-zinc-300 dark:border-zinc-800 bg-white dark:bg-black shadow-xl shadow-black/10 dark:shadow-2xl dark:shadow-black/80 flex flex-col overflow-hidden relative ring-1 ring-black/5 dark:ring-white/10 transition-colors box-border`}>
+
+              {/* Phone Top Notch / Dynamic Island + 9:41 Status Bar */}
+              <div className="w-full bg-zinc-100 dark:bg-black pt-2 px-4 pb-1 flex items-center justify-between text-[11px] font-mono font-semibold text-zinc-700 dark:text-zinc-300 shrink-0 border-b border-zinc-200 dark:border-zinc-800 select-none transition-colors">
+                <span>9:41</span>
+                {/* Dynamic Island Pill */}
+                <div className="w-20 h-4 rounded-full bg-slate-900 dark:bg-black border border-slate-700 dark:border-white/10 flex items-center justify-center">
+                  <span className="w-2 h-2 rounded-full bg-slate-800 dark:bg-slate-900 border border-slate-600 dark:border-white/20" />
+                </div>
+                <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                  <Signal className="w-3 h-3" />
+                  <Wifi className="w-3 h-3" />
+                  <Battery className="w-3.5 h-3.5" />
+                </div>
               </div>
-            </div>
 
-            {/* Mobile Screen Content Canvas: Fixed 375px internal website design viewport */}
-            <div className="flex-1 w-full min-h-0 overflow-y-auto overflow-x-hidden flex flex-col items-center bg-white dark:bg-[#050913] transition-colors box-border">
-              <div className="w-full max-w-full flex-1 min-h-0 flex flex-col overflow-x-hidden box-border">
-                {mobileContent}
+              {/* Mobile Screen Content Canvas: Fixed 375px internal website design viewport */}
+              <div className="flex-1 w-full min-h-0 overflow-y-auto overflow-x-hidden flex flex-col items-center bg-white dark:bg-[#050913] transition-colors box-border">
+                <div className="w-full max-w-full flex-1 min-h-0 flex flex-col overflow-x-hidden box-border">
+                  {mobileContent}
+                </div>
               </div>
-            </div>
 
-            {/* Phone Bottom Home Indicator Bar */}
-            <div className="w-full py-1.5 bg-slate-100/90 dark:bg-[#090E1B] flex items-center justify-center shrink-0 border-t border-slate-200 dark:border-white/5 transition-colors">
-              <div className="w-28 h-1 rounded-full bg-slate-400 dark:bg-white/30 transition-colors" />
-            </div>
+              {/* Phone Bottom Home Indicator Bar */}
+              <div className="w-full py-1.5 bg-slate-100/90 dark:bg-[#090E1B] flex items-center justify-center shrink-0 border-t border-slate-200 dark:border-white/5 transition-colors">
+                <div className="w-28 h-1 rounded-full bg-slate-400 dark:bg-white/30 transition-colors" />
+              </div>
 
-          </div>
-        </aside>
+            </div>
+          </aside>
         )}
 
       </div>

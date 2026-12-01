@@ -35,13 +35,23 @@ export function LanguagesSection({
   const isDirty = JSON.stringify(languagesDraft) !== JSON.stringify(snapshot);
 
   const lastProfileIdRef = React.useRef(profile.id);
+  const wasEditingRef = React.useRef(isEditing);
   React.useEffect(() => {
     const isProfileSwitch = profile.id !== lastProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasEditingRef.current && !isEditing;
+    wasEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastProfileIdRef.current = profile.id;
       const nextLangs = profile.languages || [];
-      setLanguagesDraft(nextLangs);
-      setSnapshot(nextLangs);
+      if (isProfileSwitch || exitedEdit || JSON.stringify(nextLangs) !== JSON.stringify(snapshot)) {
+        setLanguagesDraft(nextLangs);
+        setSnapshot(nextLangs);
+      }
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(undefined);
+      }
       return;
     }
 
@@ -52,7 +62,7 @@ export function LanguagesSection({
         setSnapshot(incoming);
       }
     }
-  }, [profile.id, profile.languages, isDirty, snapshot]);
+  }, [isEditing, profile.id, profile.languages, isDirty, snapshot]);
 
   const handleSave = async () => {
     setSaveStatus('saving');

@@ -165,10 +165,14 @@ export function extractSkillItems(p: ProfileData): SkillItem[] {
         return { name: s, category: 'Technical Skills', level: 'Intermediate', pinned: false };
       }
       return {
+        ...(s?.id ? { id: s.id } : {}),
         name: s?.name || '',
         category: s?.category || 'Technical Skills',
         level: s?.level || 'Intermediate',
-        pinned: !!s?.pinned
+        pinned: !!s?.pinned,
+        ...((s as { visible?: boolean })?.visible !== undefined
+          ? { visible: (s as { visible?: boolean }).visible }
+          : {})
       };
     }).filter((s) => s.name.trim().length > 0);
   }
@@ -315,7 +319,7 @@ export interface ProfileEditorContextValue {
   handleSwitchToProfile: (newProf: ProfileData) => void;
   discardUnsavedChanges: () => void;
   handleProfileSectionLiveUpdate: (updatedFields: Partial<ProfileData>) => void;
-  handleProfileSectionSaveSuccess: (savedProfile: ProfileData, isNew?: boolean) => void;
+  handleProfileSectionSaveSuccess: (savedProfile: ProfileData, isNew?: boolean, savedKeys?: string[]) => void;
 
   // Identifier for public URL construction
   currentActiveIdentifier: string;
@@ -341,6 +345,7 @@ export interface ProfileEditorContextValue {
   autosaveStatusText: string;
   flushAutosave: (currentDraftOverride?: Partial<ProfileData>, options?: { keepalive?: boolean }) => Promise<SaveProfileResult>;
   retryAutosave: () => Promise<SaveProfileResult>;
+  setAutosavePaused: (paused: boolean) => void;
   canonicalSectionOrder: string[];
   expandedSections: Record<string, boolean>;
   setExpandedSections: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
@@ -505,6 +510,7 @@ const DEFAULT_PROFILE_EDITOR_CONTEXT: ProfileEditorContextValue = {
   handleInstantToggleSection: () => { },
   toggleVisibilityField: () => { },
   discardUnsavedChanges: () => { },
+  setAutosavePaused: () => { },
   handleCopyLink: async () => { },
   handleSaveChanges: async () => { },
   handleProfileSectionLiveUpdate: () => { },
@@ -606,6 +612,7 @@ export function ProfileEditorProvider({
     reject: (err: any) => void;
   }[]>([]);
   const isUserInitiatedChangeRef = React.useRef<boolean>(false);
+  const autosavePausedRef = React.useRef<boolean>(false);
   const saveProfileRef = React.useRef<((override?: Partial<ProfileData>, options?: { keepalive?: boolean }) => Promise<SaveProfileResult>) | null>(null);
 
   // ── Theme ─────────────────────────────────────────────────────────────────
@@ -1261,34 +1268,115 @@ export function ProfileEditorProvider({
   );
 
   const handleProfileSectionSaveSuccess = useCallback(
-    (savedProfile: ProfileData, isNew?: boolean) => {
-      setProfile(savedProfile);
-      setSavedBaseline(savedProfile);
-      setDirtyBaseline(savedProfile);
-      if (savedProfile.theme) setActiveTheme(savedProfile.theme);
-      if (savedProfile.firstName) setFirstName(savedProfile.firstName);
-      if (savedProfile.secondName || savedProfile.lastName)
+    (savedProfile: ProfileData, isNew?: boolean, savedKeys?: string[]) => {
+      const savedKeySet = Array.isArray(savedKeys) && savedKeys.length > 0 ? new Set(savedKeys) : null;
+      const expandedKeys = new Set<string>(savedKeySet || []);
+      if (savedKeySet) {
+        if (savedKeySet.has('name') || savedKeySet.has('firstName') || savedKeySet.has('secondName') || savedKeySet.has('lastName')) {
+          ['name', 'firstName', 'secondName', 'lastName'].forEach((k) => expandedKeys.add(k));
+        }
+        if (savedKeySet.has('username') || savedKeySet.has('slug')) {
+          ['username', 'slug'].forEach((k) => expandedKeys.add(k));
+        }
+        if (savedKeySet.has('profession') || savedKeySet.has('designation') || savedKeySet.has('professionalTitle')) {
+          ['profession', 'designation', 'professionalTitle'].forEach((k) => expandedKeys.add(k));
+        }
+        if (savedKeySet.has('bio') || savedKeySet.has('shortBio')) {
+          ['bio', 'shortBio'].forEach((k) => expandedKeys.add(k));
+        }
+        if (savedKeySet.has('about') || savedKeySet.has('fullBio')) {
+          ['about', 'fullBio'].forEach((k) => expandedKeys.add(k));
+        }
+        if (savedKeySet.has('experiences') || savedKeySet.has('experience')) {
+          ['experiences', 'experience'].forEach((k) => expandedKeys.add(k));
+        }
+        if (savedKeySet.has('socials') || savedKeySet.has('socialLinks')) {
+          ['socials', 'socialLinks'].forEach((k) => expandedKeys.add(k));
+        }
+      }
+
+      const nextBaseline: ProfileData = savedKeySet
+        ? (() => {
+            const merged: ProfileData = { ...lastSavedProfileRef.current };
+            for (const key of expandedKeys) {
+              (merged as any)[key] = (savedProfile as any)[key];
+            }
+            return merged;
+          })()
+        : savedProfile;
+
+      lastSavedProfileRef.current = nextBaseline;
+      lastSavedSnapshotRef.current = getProfileSnapshot(nextBaseline);
+      setSavedBaseline(nextBaseline);
+      setDirtyBaseline(nextBaseline);
+
+      if (savedKeySet) {
+        setProfile((currentDraft) => {
+          const nextDraft: ProfileData = { ...currentDraft };
+          for (const key of expandedKeys) {
+            (nextDraft as any)[key] = (savedProfile as any)[key];
+          }
+          return nextDraft;
+        });
+      } else {
+        setProfile(savedProfile);
+      }
+
+      const shouldSyncKey = (k: string) => !savedKeySet || expandedKeys.has(k);
+
+      if (shouldSyncKey('theme') && savedProfile.theme) {
+        setActiveTheme(savedProfile.theme === 'default' ? 'editorial' : savedProfile.theme);
+      }
+      if (shouldSyncKey('firstName') && savedProfile.firstName) setFirstName(savedProfile.firstName);
+      if ((shouldSyncKey('secondName') || shouldSyncKey('lastName')) && (savedProfile.secondName !== undefined || savedProfile.lastName !== undefined)) {
         setSecondName(savedProfile.secondName || savedProfile.lastName || '');
-      if (savedProfile.username || savedProfile.slug)
+      }
+      if ((shouldSyncKey('username') || shouldSyncKey('slug')) && (savedProfile.username || savedProfile.slug)) {
         setUsername(savedProfile.username || savedProfile.slug || '');
-      if (savedProfile.profession || savedProfile.designation || savedProfile.professionalTitle)
+      }
+      if (shouldSyncKey('professionalTitle') && (savedProfile.profession || savedProfile.designation || savedProfile.professionalTitle)) {
         setProfessionalTitle(
           savedProfile.profession || savedProfile.designation || savedProfile.professionalTitle || ''
         );
-      if (savedProfile.bio || savedProfile.shortBio) setBio(savedProfile.bio || savedProfile.shortBio || '');
-      if (savedProfile.about || savedProfile.fullBio) setAbout(savedProfile.about || savedProfile.fullBio || '');
-      if (savedProfile.tagline !== undefined) setTagline(savedProfile.tagline || '');
-      if (savedProfile.company) setCompany(savedProfile.company);
-      if (savedProfile.location) setLocation(savedProfile.location);
-      if (savedProfile.avatar) setAvatar(savedProfile.avatar);
-      if (savedProfile.phone !== undefined) setPhone(savedProfile.phone);
-      if (savedProfile.whatsapp !== undefined) setWhatsapp(savedProfile.whatsapp);
-      if (savedProfile.email !== undefined) setEmail(savedProfile.email);
-      if (savedProfile.website !== undefined) setWebsite(savedProfile.website);
-      if (savedProfile.country !== undefined) setCountry(savedProfile.country);
-      if (savedProfile.officeAddress !== undefined) setOfficeAddress(savedProfile.officeAddress);
-      if (savedProfile.customContacts !== undefined) setCustomContacts(savedProfile.customContacts);
-      if (savedProfile.contactOrder !== undefined) setContactOrder(savedProfile.contactOrder);
+      }
+      if (shouldSyncKey('bio') && (savedProfile.bio !== undefined || savedProfile.shortBio !== undefined)) {
+        setBio(savedProfile.bio || savedProfile.shortBio || '');
+      }
+      if (shouldSyncKey('about') && (savedProfile.about !== undefined || savedProfile.fullBio !== undefined)) {
+        setAbout(savedProfile.about || savedProfile.fullBio || '');
+      }
+      if (shouldSyncKey('tagline') && savedProfile.tagline !== undefined) setTagline(savedProfile.tagline || '');
+      if (shouldSyncKey('company') && savedProfile.company !== undefined) setCompany(savedProfile.company || '');
+      if (shouldSyncKey('location') && savedProfile.location !== undefined) setLocation(savedProfile.location || '');
+      if (shouldSyncKey('avatar') && savedProfile.avatar !== undefined) setAvatar(savedProfile.avatar || '');
+      if (shouldSyncKey('coverImage') && savedProfile.coverImage !== undefined) setCoverImage(savedProfile.coverImage || '');
+      if (shouldSyncKey('phone') && savedProfile.phone !== undefined) setPhone(savedProfile.phone);
+      if (shouldSyncKey('whatsapp') && savedProfile.whatsapp !== undefined) setWhatsapp(savedProfile.whatsapp);
+      if (shouldSyncKey('email') && savedProfile.email !== undefined) setEmail(savedProfile.email);
+      if (shouldSyncKey('website') && savedProfile.website !== undefined) setWebsite(savedProfile.website);
+      if (shouldSyncKey('country') && savedProfile.country !== undefined) setCountry(savedProfile.country);
+      if (shouldSyncKey('officeAddress') && savedProfile.officeAddress !== undefined) setOfficeAddress(savedProfile.officeAddress);
+      if (shouldSyncKey('customContacts') && savedProfile.customContacts !== undefined) setCustomContacts(savedProfile.customContacts);
+      if (shouldSyncKey('contactOrder') && savedProfile.contactOrder !== undefined) setContactOrder(savedProfile.contactOrder);
+      if (shouldSyncKey('backgroundType') && savedProfile.backgroundType !== undefined) setBackgroundType(savedProfile.backgroundType);
+      if (shouldSyncKey('customBackgroundImage') && savedProfile.customBackgroundImage !== undefined) setCustomBackgroundImage(savedProfile.customBackgroundImage);
+      if (shouldSyncKey('customBackgroundVideo') && savedProfile.customBackgroundVideo !== undefined) setCustomBackgroundVideo(savedProfile.customBackgroundVideo);
+      if (shouldSyncKey('activeBackgroundThemeId') && savedProfile.activeBackgroundThemeId !== undefined) setActiveBackgroundThemeId(savedProfile.activeBackgroundThemeId);
+      if (shouldSyncKey('savedBackgroundThemeIds') && Array.isArray(savedProfile.savedBackgroundThemeIds)) setSavedBackgroundThemeIds(savedProfile.savedBackgroundThemeIds);
+      if (shouldSyncKey('resumeUrl') && savedProfile.resumeUrl !== undefined) setResumeUrl(savedProfile.resumeUrl);
+      if (shouldSyncKey('resumeFileName') && savedProfile.resumeFileName !== undefined) setResumeFileName(savedProfile.resumeFileName);
+
+      const stillDirtyAfterPartial = diffProfile(nextBaseline, liveProfileRef.current).hasChanges;
+      if (!stillDirtyAfterPartial) {
+        if (debounceTimerRef.current) {
+          clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = null;
+        }
+        isUserInitiatedChangeRef.current = false;
+        setAutosaveStatus('saved');
+        setAutosaveStatusText('Saved');
+      }
+
       try {
         if (savedProfile.slug) localStorage.setItem(`avtive_profile_${savedProfile.slug}`, JSON.stringify(savedProfile));
         if (savedProfile.id) localStorage.setItem(`avtive_profile_${savedProfile.id}`, JSON.stringify(savedProfile));
@@ -1577,6 +1665,9 @@ export function ProfileEditorProvider({
         isUserInitiatedChangeRef.current = false;
         setAutosaveStatus('saved');
         setAutosaveStatusText('Saved');
+      } else {
+        setAutosaveStatus('idle');
+        setAutosaveStatusText('');
       }
 
       // Cache locally and dispatch update event
@@ -1682,6 +1773,14 @@ export function ProfileEditorProvider({
     return await saveProfile();
   }, [saveProfile]);
 
+  const setAutosavePaused = useCallback((paused: boolean) => {
+    autosavePausedRef.current = paused;
+    if (paused && debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
   // ── Autosave Debounce Effect (Triggers on derived dirtiness against baseline) ─
   useEffect(() => {
     if (!isMountedRef.current) {
@@ -1692,6 +1791,7 @@ export function ProfileEditorProvider({
       return;
     }
 
+    if (autosavePausedRef.current) return;
     if (isUploadingAvatar || isUploadingCover) return;
     if (liveProfile.avatar?.startsWith('blob:') || liveProfile.coverImage?.startsWith('blob:')) return;
 
@@ -1709,7 +1809,7 @@ export function ProfileEditorProvider({
 
     debounceTimerRef.current = setTimeout(async () => {
       debounceTimerRef.current = null;
-      if (diffProfile(lastSavedProfileRef.current, liveProfileRef.current).hasChanges) {
+      if (!autosavePausedRef.current && diffProfile(lastSavedProfileRef.current, liveProfileRef.current).hasChanges) {
         await saveProfileRef.current?.();
       }
     }, 1000);
@@ -1728,7 +1828,7 @@ export function ProfileEditorProvider({
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
-      if (diffProfile(lastSavedProfileRef.current, liveProfileRef.current).hasChanges) {
+      if (!autosavePausedRef.current && diffProfile(lastSavedProfileRef.current, liveProfileRef.current).hasChanges) {
         saveProfileRef.current?.(undefined, { keepalive });
       }
     };
@@ -1774,7 +1874,7 @@ export function ProfileEditorProvider({
         clearTimeout(statusResetTimerRef.current);
         statusResetTimerRef.current = null;
       }
-      if (diffProfile(lastSavedProfileRef.current, liveProfileRef.current).hasChanges) {
+      if (!autosavePausedRef.current && diffProfile(lastSavedProfileRef.current, liveProfileRef.current).hasChanges) {
         saveProfileRef.current?.(undefined, { keepalive: true });
       }
     };
@@ -1916,6 +2016,7 @@ export function ProfileEditorProvider({
       autosaveStatusText,
       flushAutosave,
       retryAutosave,
+      setAutosavePaused,
       canonicalSectionOrder,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps

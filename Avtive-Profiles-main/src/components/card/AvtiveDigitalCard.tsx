@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { Reorder } from 'framer-motion';
 import {
   Phone,
   MessageSquare,
@@ -15,7 +16,11 @@ import {
   Tag,
   LayoutGrid,
   FileText,
-  Lock
+  Lock,
+  Plus,
+  Layers,
+  RotateCcw,
+  Trash2
 } from 'lucide-react';
 import {
   ProfileData,
@@ -24,6 +29,7 @@ import {
   TeamMemberItem,
   NavigationOrigin,
   ProfileTheme,
+  DynamicSection,
   normalizeProfileType
 } from '@/types/profile';
 import { getCanonicalSectionOrder, normalizeSectionKey, isCanonicalSectionVisible } from '@/lib/sections';
@@ -52,11 +58,46 @@ import { NFCCardPreview } from '@/components/card/NFCCardPreview';
 import { EducationSection } from '@/components/profile-sections/EducationSection';
 import { SocialLinksSection } from '@/components/profile-sections/SocialLinksSection';
 import { CustomFieldsSection } from '@/components/profile-sections/CustomFieldsSection';
-import { BackgroundThemeGallery } from '@/components/themes/BackgroundThemeGallery';
 import { BackgroundTheme } from '@/data/backgroundThemes';
-import { getThemeConfig, PROFILE_THEMES, ThemeConfig } from '@/components/ui/themeStyles';
+import { getThemeConfig } from '@/components/ui/themeStyles';
+import { BackgroundSelectorCard } from '@/components/editor/BackgroundSelectorCard';
+import { ResumeSectionCard } from '@/components/editor/ResumeSectionCard';
+import { InlineEditableSectionWrapper } from '@/components/editor/InlineEditableSectionWrapper';
 
 import { useProfileEditor } from '@/context/ProfileEditorContext';
+
+function createDynamicItemId(prefix: string): string {
+  return `${prefix}-${Date.now()}`;
+}
+
+const INLINE_SECTION_LABELS: Record<string, string> = {
+  companyInfo: 'Company',
+  teamMembers: 'Team',
+  personalDetails: 'About',
+  featured: 'Featured',
+  contactInfo: 'Contact',
+  skills: 'Skills',
+  services: 'Services',
+  projects: 'Projects',
+  experience: 'Experience',
+  education: 'Education',
+  certifications: 'Certifications',
+  volunteer: 'Volunteer',
+  honorsAwards: 'Honors & Awards',
+  publications: 'Publications',
+  patents: 'Patents',
+  courses: 'Courses',
+  testScores: 'Test Scores',
+  organizations: 'Organizations',
+  interests: 'Interests',
+  languages: 'Languages',
+  recommendations: 'Recommendations',
+  customFields: 'Custom Fields',
+  socialLinks: 'Social Links',
+  virtualCard: 'Virtual Card',
+  resume: 'CV / Resume',
+  backgrounds: 'Background & Themes',
+};
 
 
 interface AvtiveDigitalCardProps {
@@ -72,6 +113,7 @@ interface AvtiveDigitalCardProps {
   onCancelEdit?: () => void;
   onThemePreview?: (theme: ProfileTheme) => void;
   onPreviewBackgroundTheme?: (theme: BackgroundTheme | null) => void;
+  onShowToast?: (msg: string) => void;
   onSaveContact: () => void;
   onOpenShare: () => void;
   onOpenConnect: () => void;
@@ -120,6 +162,7 @@ export function AvtiveDigitalCard({
   onCancelEdit,
   onThemePreview,
   onPreviewBackgroundTheme,
+  onShowToast,
   onSaveContact,
   onOpenShare,
   onOpenConnect,
@@ -142,9 +185,20 @@ export function AvtiveDigitalCard({
   onToggleDesktopSections,
   isDesktopSectionsOpen = false
 }: AvtiveDigitalCardProps) {
-  const { updateField, updateProfilePartial } = useProfileEditor();
+  const {
+    updateField,
+    updateProfilePartial,
+    setSectionOrder,
+    handleToggleSectionVisibility,
+    setDynamicSections,
+  } = useProfileEditor();
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [bgExpandTrigger, setBgExpandTrigger] = useState(0);
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const [sectionResetNonces, setSectionResetNonces] = useState<Record<string, number>>({});
+  const [isAddingCustomSection, setIsAddingCustomSection] = useState(false);
+  const [newSectionTitle, setNewSectionTitle] = useState('');
 
   const activeProfile = profile;
   const activeThemeKey = activeProfile.theme || 'editorial';
@@ -203,6 +257,168 @@ export function AvtiveDigitalCard({
     if (onCancelEdit) {
       onCancelEdit();
     }
+  };
+
+  const dynamicSectionKeys = (activeProfile.dynamicSections || []).map((s) => s.key || s.id);
+  const customFieldKeys = !isEditing
+    ? (activeProfile.customFields || []).map((f) => `custom-field-${f.id}`)
+    : [];
+  const extraKeys = [
+    ...dynamicSectionKeys,
+    ...customFieldKeys,
+    ...(activeProfile.resumeUrl || isEditing ? ['resume'] : []),
+    ...(isEditing ? ['backgrounds'] : []),
+  ];
+  const effectiveOrder = getCanonicalSectionOrder(activeProfile.sectionOrder, activeProfile.type, extraKeys);
+  const sharing = activeProfile.sharingSettings || {};
+  const visibility = activeProfile.sectionVisibility || {};
+
+  const isOwnerVisibleSetting = (rawKey: string): boolean => {
+    if (rawKey.startsWith('custom-field-')) {
+      const fieldId = rawKey.replace('custom-field-', '');
+      const cf = (activeProfile.customFields || []).find(
+        (f) => f.id === fieldId || `custom-field-${f.id}` === rawKey
+      );
+      return cf ? cf.visible !== false : true;
+    }
+    const dynSec = (activeProfile.dynamicSections || []).find(
+      (s) => s.key === rawKey || s.id === rawKey
+    );
+    if (dynSec) return dynSec.visible !== false;
+    return isCanonicalSectionVisible(visibility, sharing, rawKey);
+  };
+
+  const isSectionVisible = (rawKey: string): boolean => {
+    if (isEditing) return true;
+    return isOwnerVisibleSetting(rawKey);
+  };
+
+  const handleMoveOrderedSection = (idx: number, direction: 'up' | 'down', orderedKeys: string[]) => {
+    const targetIndex = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIndex < 0 || targetIndex >= orderedKeys.length) return;
+    const nextOrder = [...orderedKeys];
+    const [moved] = nextOrder.splice(idx, 1);
+    nextOrder.splice(targetIndex, 0, moved);
+    setSectionOrder(nextOrder);
+    updateField('sectionOrder', nextOrder);
+  };
+
+  const handleAddDynamicSection = () => {
+    const clean = newSectionTitle.trim();
+    if (!clean) return;
+    const id = createDynamicItemId('dyn');
+    const newSec: DynamicSection = {
+      id,
+      key: id,
+      title: clean,
+      type: 'customFields',
+      visible: true,
+      order: effectiveOrder.length,
+      data: '',
+      customFields: [],
+    };
+    const nextDynamic = [...(activeProfile.dynamicSections || []), newSec];
+    setDynamicSections(nextDynamic);
+    handleFieldUpdate('dynamicSections', nextDynamic);
+    const nextOrder = [...effectiveOrder, id];
+    setSectionOrder(nextOrder);
+    handleFieldUpdate('sectionOrder', nextOrder);
+    setNewSectionTitle('');
+    setIsAddingCustomSection(false);
+  };
+
+  const handleDeleteDynamicSection = (sectionKeyOrId: string) => {
+    const nextDynamic = (activeProfile.dynamicSections || []).filter(
+      (s) => s.id !== sectionKeyOrId && s.key !== sectionKeyOrId
+    );
+    setDynamicSections(nextDynamic);
+    handleFieldUpdate('dynamicSections', nextDynamic);
+    const nextOrder = effectiveOrder.filter((k) => k !== sectionKeyOrId);
+    setSectionOrder(nextOrder);
+    handleFieldUpdate('sectionOrder', nextOrder);
+  };
+
+  const handleConfirmSectionDelete = (rawKey: string) => {
+    const canon = normalizeSectionKey(rawKey);
+    const dynSec = (activeProfile.dynamicSections || []).find(
+      (s) => s.id === rawKey || s.key === rawKey || s.key === canon
+    );
+    if (dynSec) {
+      handleDeleteDynamicSection(dynSec.key || dynSec.id);
+      onShowToast?.(`Removed "${dynSec.title}"`);
+      return;
+    }
+
+    if (canon === 'personalDetails') {
+      handleFieldUpdate('about', '');
+      handleFieldUpdate('fullBio', '');
+      handleFieldUpdate('tagline', '');
+    } else if (canon === 'contactInfo') {
+      handleFieldUpdate('email', '');
+      handleFieldUpdate('phone', '');
+      handleFieldUpdate('whatsapp', '');
+      handleFieldUpdate('website', '');
+      handleFieldUpdate('officeAddress', '');
+    } else if (canon === 'resume') {
+      handleFieldUpdate('resumeUrl', '');
+      handleFieldUpdate('resumeFileName', '');
+    } else if (canon === 'skills') {
+      handleFieldUpdate('skills', []);
+    } else if (canon === 'services') {
+      handleFieldUpdate('services', []);
+    } else if (canon === 'projects') {
+      handleFieldUpdate('projects', []);
+    } else if (canon === 'experience') {
+      handleFieldUpdate('experiences', []);
+    } else if (canon === 'education') {
+      handleFieldUpdate('education', []);
+    } else if (canon === 'certifications') {
+      handleFieldUpdate('certifications', []);
+    } else if (canon === 'languages') {
+      handleFieldUpdate('languages', []);
+    } else if (canon === 'socialLinks') {
+      handleFieldUpdate('socials', []);
+    } else if (canon === 'customFields') {
+      handleFieldUpdate('customFields', []);
+    } else if (canon === 'recommendations') {
+      handleFieldUpdate('recommendations', []);
+    }
+
+    setSectionResetNonces((prev) => ({
+      ...prev,
+      [canon]: (prev[canon] || 0) + 1
+    }));
+
+    if (isOwnerVisibleSetting(rawKey)) {
+      handleToggleSectionVisibility(rawKey);
+    }
+    onShowToast?.(`${INLINE_SECTION_LABELS[canon] || canon} cleared & hidden`);
+  };
+
+  const handleRestoreAllHidden = () => {
+    const nextVis = { ...(activeProfile.sectionVisibility || {}) };
+    const nextSharing: Record<string, any> = { ...(activeProfile.sharingSettings || {}) };
+    effectiveOrder.forEach((key) => {
+      const canon = normalizeSectionKey(key);
+      nextVis[key] = true;
+      nextVis[canon] = true;
+    });
+    Object.keys(nextSharing).forEach((k) => {
+      if (k !== 'birthday' && k !== 'pronouns') {
+        nextSharing[k] = true;
+      }
+    });
+    handleFieldUpdate('sectionVisibility', nextVis);
+    handleFieldUpdate('sharingSettings', nextSharing);
+    const nextDynamic = (activeProfile.dynamicSections || []).map((s) => ({
+      ...s,
+      visible: true,
+    }));
+    if (nextDynamic.length > 0) {
+      setDynamicSections(nextDynamic);
+      handleFieldUpdate('dynamicSections', nextDynamic);
+    }
+    onShowToast?.('All profile sections are now visible');
   };
 
   if (!canEdit && activeProfile.profileVisibility === 'private') {
@@ -275,8 +491,15 @@ export function AvtiveDigitalCard({
               onUpdateField={handleFieldUpdate}
               onSavePartial={handleSavePartial}
               onOpenEdit={onOpenEdit}
+              onOpenBackgroundSelector={() => {
+                setBgExpandTrigger((n) => n + 1);
+                setCollapsedSections((prev) => ({ ...prev, backgrounds: false }));
+                onSelectSection?.('backgrounds');
+              }}
               onOpenShare={onOpenShare}
               onOpenConnect={onOpenConnect}
+              onSaveContact={onSaveContact}
+              onOpenQRModal={onOpenQRModal}
               onOpenVirtualCard={() => {
                 const el = document.getElementById('virtual-card-section') || document.getElementById('section-virtual-card');
                 if (el) {
@@ -301,46 +524,27 @@ export function AvtiveDigitalCard({
           </div>
         </div>
 
-        {/* Section Navigation Icons directly below Hero action area */}
-        {!isEditing && (
-          <ProfileSectionTabBar
-            profile={activeProfile}
-            activeSection={activeSection}
-            onSelectSection={(sec) => onSelectSection?.(sec)}
-            theme={theme}
-            isEditing={isEditing}
-            canEdit={canEdit}
-          />
-        )}
+        {/* Section Navigation Icons directly below Hero action area (persistent across Preview and Edit) */}
+        <ProfileSectionTabBar
+          profile={activeProfile}
+          activeSection={activeSection}
+          onSelectSection={(sec) => {
+            const canon = normalizeSectionKey(sec);
+            setCollapsedSections((prev) => ({ ...prev, [sec]: false, [canon]: false }));
+            if (canon === 'backgrounds') {
+              setBgExpandTrigger((n) => n + 1);
+            }
+            onSelectSection?.(sec);
+          }}
+          theme={theme}
+          isEditing={isEditing}
+          canEdit={canEdit}
+        />
 
         {/* ========================================================================= */}
         {/* DYNAMIC PROFILE SECTIONS RENDERED ACCORDING TO sectionOrder & sectionVisibility */}
         {/* ========================================================================= */}
         {(() => {
-          const dynamicSectionKeys = (activeProfile.dynamicSections || []).map((s) => s.key || s.id);
-          const customFieldKeys = (activeProfile.customFields || []).map((f) => `custom-field-${f.id}`);
-          const extraKeys = [
-            ...dynamicSectionKeys,
-            ...customFieldKeys,
-            ...(activeProfile.resumeUrl ? ['resume'] : []),
-            ...(isEditing ? ['backgrounds'] : []),
-          ];
-          const effectiveOrder = getCanonicalSectionOrder(activeProfile.sectionOrder, activeProfile.type, extraKeys);
-
-          const sharing = activeProfile.sharingSettings || {};
-          const visibility = activeProfile.sectionVisibility || {};
-
-          const isSectionVisible = (rawKey: string): boolean => {
-            if (isEditing || canEdit) return true;
-            // Check individual custom fields
-            if (rawKey.startsWith('custom-field-')) {
-              const fieldId = rawKey.replace('custom-field-', '');
-              const cf = (activeProfile.customFields || []).find((f) => f.id === fieldId || `custom-field-${f.id}` === rawKey);
-              return cf ? cf.visible !== false : true;
-            }
-            return isCanonicalSectionVisible(visibility, sharing, rawKey);
-          };
-
           const renderSectionContent = (rawSectionKey: string) => {
             const sectionKey = normalizeSectionKey(rawSectionKey);
             switch (sectionKey) {
@@ -386,7 +590,7 @@ export function AvtiveDigitalCard({
                 if (!isSectionVisible('personalDetails') && !isSectionVisible('about')) return null;
                 return (
                   <AboutSection
-                    key="about"
+                    key={`about-${sectionResetNonces.personalDetails || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
                     canEdit={canEdit}
@@ -402,7 +606,7 @@ export function AvtiveDigitalCard({
                 if (!isSectionVisible('contactInfo') && !isSectionVisible('contact')) return null;
                 return (
                   <ProfileContactSection
-                    key="contact"
+                    key={`contact-${sectionResetNonces.contactInfo || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
                     canEdit={canEdit}
@@ -419,7 +623,7 @@ export function AvtiveDigitalCard({
                 if (!isSectionVisible('customFields') && !isSectionVisible('custom-fields')) return null;
                 return (
                   <CustomFieldsSection
-                    key="custom-fields"
+                    key={`custom-fields-${sectionResetNonces.customFields || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
                     canEdit={canEdit}
@@ -434,7 +638,7 @@ export function AvtiveDigitalCard({
                 if (!isSectionVisible('skills')) return null;
                 return (
                   <SkillsSection
-                    key="skills"
+                    key={`skills-${sectionResetNonces.skills || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
                     canEdit={canEdit}
@@ -449,7 +653,7 @@ export function AvtiveDigitalCard({
                 if (!isSectionVisible('services')) return null;
                 return (
                   <ServicesSection
-                    key="services"
+                    key={`services-${sectionResetNonces.services || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
                     canEdit={canEdit}
@@ -465,7 +669,7 @@ export function AvtiveDigitalCard({
                 if (isCompany || !isSectionVisible('experience')) return null;
                 return (
                   <ExperienceSection
-                    key="experience"
+                    key={`experience-${sectionResetNonces.experience || 0}`}
                     profile={activeProfile}
                     theme={theme}
                     canEdit={canEdit}
@@ -480,7 +684,7 @@ export function AvtiveDigitalCard({
                 if (isCompany || !isSectionVisible('education')) return null;
                 return (
                   <EducationSection
-                    key="education"
+                    key={`education-${sectionResetNonces.education || 0}`}
                     profile={activeProfile}
                     theme={theme}
                     canEdit={canEdit}
@@ -495,7 +699,7 @@ export function AvtiveDigitalCard({
                 if (!isSectionVisible('projects')) return null;
                 return (
                   <PortfolioSection
-                    key="projects"
+                    key={`projects-${sectionResetNonces.projects || 0}`}
                     profile={activeProfile}
                     onSelectProject={onSelectProject}
                     theme={theme}
@@ -511,7 +715,7 @@ export function AvtiveDigitalCard({
                 if (isCompany || !isSectionVisible('certifications')) return null;
                 return (
                   <CertificationsSection
-                    key="certifications"
+                    key={`certifications-${sectionResetNonces.certifications || 0}`}
                     profile={activeProfile}
                     theme={theme}
                     canEdit={canEdit}
@@ -526,7 +730,7 @@ export function AvtiveDigitalCard({
                 if (isCompany || !isSectionVisible('languages')) return null;
                 return (
                   <LanguagesSection
-                    key="languages"
+                    key={`languages-${sectionResetNonces.languages || 0}`}
                     profile={activeProfile}
                     theme={theme}
                     canEdit={canEdit}
@@ -572,7 +776,7 @@ export function AvtiveDigitalCard({
                 if (isCompany || !isSectionVisible('recommendations')) return null;
                 return (
                   <RecommendationsSection
-                    key="recommendations"
+                    key={`recommendations-${sectionResetNonces.recommendations || 0}`}
                     profile={activeProfile}
                     theme={theme}
                     canEdit={canEdit}
@@ -694,7 +898,7 @@ export function AvtiveDigitalCard({
                 if (!isSectionVisible('socialLinks') && !isSectionVisible('socials')) return null;
                 return (
                   <SocialLinksSection
-                    key="socials"
+                    key={`socials-${sectionResetNonces.socialLinks || 0}`}
                     profile={activeProfile}
                     canEdit={canEdit}
                     isEditing={isEditing}
@@ -722,6 +926,7 @@ export function AvtiveDigitalCard({
                       profile={activeProfile}
                       onViewCompany={onViewCompany}
                       onOpenShare={onOpenShare}
+                      onOpenQRModal={onOpenQRModal}
                       isDark={isDark}
                       theme={theme}
                     />
@@ -730,31 +935,48 @@ export function AvtiveDigitalCard({
 
               case 'resume':
               case 'cv':
-                if (!activeProfile.resumeUrl || !isSectionVisible('resume')) return null;
+                if (!isEditing && (!activeProfile.resumeUrl || !isSectionVisible('resume'))) return null;
                 return (
                   <div key="resume" id="section-resume" className={`${isMobilePreview ? 'px-4' : 'px-4 @md:px-6 @2xl:px-8'} py-5 ${theme.cardBg} border-t ${theme.divider} transition-colors`}>
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-10 h-10 rounded-xl border ${theme.cardBorder} ${theme.subCardBg} flex items-center justify-center shrink-0`}>
+                    {isEditing ? (
+                      <div className="space-y-3">
+                        <div className="flex items-center gap-2">
                           <FileText className={`w-4 h-4 ${theme.accentText}`} />
-                        </div>
-                        <div className="min-w-0">
                           <h2 className={`text-sm font-bold tracking-tight ${theme.textPrimary}`}>
                             CV / Resume
                           </h2>
-                          <p className={`text-xs truncate ${theme.textSecondary}`}>
-                            {activeProfile.resumeFileName || 'Attached document'}
-                          </p>
                         </div>
+                        <ResumeSectionCard
+                          key={`resume-${sectionResetNonces.resume || 0}`}
+                          profile={activeProfile}
+                          onUpdateField={handleFieldUpdate}
+                          onShowToast={onShowToast}
+                        />
                       </div>
-                      <button
-                        type="button"
-                        onClick={onOpenResumeModal}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${theme.btnPrimary} transition-colors shrink-0 cursor-pointer`}
-                      >
-                        View PDF
-                      </button>
-                    </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className={`w-10 h-10 rounded-xl border ${theme.cardBorder} ${theme.subCardBg} flex items-center justify-center shrink-0`}>
+                            <FileText className={`w-4 h-4 ${theme.accentText}`} />
+                          </div>
+                          <div className="min-w-0">
+                            <h2 className={`text-sm font-bold tracking-tight ${theme.textPrimary}`}>
+                              CV / Resume
+                            </h2>
+                            <p className={`text-xs truncate ${theme.textSecondary}`}>
+                              {activeProfile.resumeFileName || 'Attached document'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onOpenResumeModal}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${theme.btnPrimary} transition-colors shrink-0 cursor-pointer`}
+                        >
+                          View PDF
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
 
@@ -763,17 +985,23 @@ export function AvtiveDigitalCard({
               case 'background-themes':
                 if (!isEditing) return null;
                 return (
-                  <BackgroundThemeGallery
+                  <div
                     key="backgrounds"
-                    profile={activeProfile}
-                    isEditing={isEditing}
-                    canEdit={canEdit}
-                    theme={theme}
-                    onUpdateSavedThemes={(savedIds) => handleFieldUpdate('savedBackgroundThemeIds', savedIds)}
-                    onUpdateActiveTheme={(activeId) => handleFieldUpdate('activeBackgroundThemeId', activeId)}
-                    onPreviewTheme={onPreviewBackgroundTheme}
-                    onSavePartial={handleSavePartial}
-                  />
+                    className={`${isMobilePreview ? 'px-4' : 'px-4 @md:px-6 @2xl:px-8'} py-5 ${theme.cardBg} border-t ${theme.divider} transition-colors`}
+                  >
+                    <BackgroundSelectorCard
+                      profile={activeProfile}
+                      theme={theme}
+                      expandTrigger={bgExpandTrigger}
+                      onUpdateFields={(patch) => {
+                        Object.entries(patch).forEach(([k, v]) =>
+                          handleFieldUpdate(k as keyof ProfileData, v)
+                        );
+                      }}
+                      onPreviewOccasionTheme={onPreviewBackgroundTheme}
+                      onShowToast={onShowToast}
+                    />
+                  </div>
                 );
 
               default: {
@@ -865,26 +1093,143 @@ export function AvtiveDigitalCard({
 
                 const dynamicSection = (activeProfile.dynamicSections || []).find((s) => s.key === sectionKey || s.id === sectionKey);
                 if (dynamicSection) {
-                  if (!isSectionVisible(sectionKey) || dynamicSection.visible === false) return null;
+                  if (!isEditing && (!isSectionVisible(sectionKey) || dynamicSection.visible === false)) return null;
                   return (
                     <div key={dynamicSection.id || dynamicSection.key} className={`${isMobilePreview ? 'px-4' : 'px-4 @md:px-6 @2xl:px-8'} py-5 ${theme.cardBg} border-t ${theme.divider} transition-colors`}>
-                      <div className="flex items-center justify-between mb-4">
-                        <h2 className={`text-sm font-bold tracking-tight ${theme.textPrimary}`}>
-                          {dynamicSection.title}
-                        </h2>
-                      </div>
-                      {dynamicSection.data && (
-                        <p className={`text-sm ${theme.textSecondary} mb-3 break-words`}>{dynamicSection.data}</p>
-                      )}
-                      {dynamicSection.customFields && dynamicSection.customFields.length > 0 && (
-                        <div className={`grid grid-cols-1 ${isMobilePreview ? '' : '@md:grid-cols-2'} gap-3`}>
-                          {dynamicSection.customFields.map((field) => (
-                            <div key={field.id} className={`p-3 rounded-lg border min-w-0 ${theme.divider} ${theme.subCardBg}`}>
-                              <div className={`text-xs font-medium ${theme.textSecondary}`}>{field.label}</div>
-                              <div className={`text-sm font-semibold break-words ${theme.textPrimary}`}>{field.value}</div>
+                      {isEditing ? (
+                        <div className="space-y-3">
+                          <input
+                            type="text"
+                            value={dynamicSection.title || ''}
+                            onChange={(e) => {
+                              const next = (activeProfile.dynamicSections || []).map((s) =>
+                                s.id === dynamicSection.id ? { ...s, title: e.target.value } : s
+                              );
+                              setDynamicSections(next);
+                              handleFieldUpdate('dynamicSections', next);
+                            }}
+                            placeholder="Section title"
+                            className={`w-full px-3 py-2 text-xs font-semibold rounded-xl border ${theme.cardBorder} ${theme.subCardBg} ${theme.textPrimary} outline-none`}
+                          />
+                          <textarea
+                            rows={2}
+                            value={typeof dynamicSection.data === 'string' ? dynamicSection.data : ''}
+                            onChange={(e) => {
+                              const next = (activeProfile.dynamicSections || []).map((s) =>
+                                s.id === dynamicSection.id ? { ...s, data: e.target.value } : s
+                              );
+                              setDynamicSections(next);
+                              handleFieldUpdate('dynamicSections', next);
+                            }}
+                            placeholder="Section description or summary"
+                            className={`w-full px-3 py-2 text-xs rounded-xl border ${theme.cardBorder} ${theme.subCardBg} ${theme.textPrimary} outline-none resize-none`}
+                          />
+                          {(dynamicSection.customFields || []).map((field, fIdx) => (
+                            <div
+                              key={field.id || fIdx}
+                              className={`flex items-center gap-2 p-2 rounded-xl border ${theme.cardBorder} ${theme.subCardBg}`}
+                            >
+                              <input
+                                type="text"
+                                value={field.label}
+                                onChange={(e) => {
+                                  const next = (activeProfile.dynamicSections || []).map((s) => {
+                                    if (s.id !== dynamicSection.id) return s;
+                                    const cfs = [...(s.customFields || [])];
+                                    cfs[fIdx] = { ...cfs[fIdx], label: e.target.value };
+                                    return { ...s, customFields: cfs };
+                                  });
+                                  setDynamicSections(next);
+                                  handleFieldUpdate('dynamicSections', next);
+                                }}
+                                placeholder="Label"
+                                className={`w-1/3 px-2 py-1 text-xs rounded-lg border ${theme.cardBorder} ${theme.cardBg} ${theme.textPrimary} outline-none`}
+                              />
+                              <input
+                                type="text"
+                                value={field.value}
+                                onChange={(e) => {
+                                  const next = (activeProfile.dynamicSections || []).map((s) => {
+                                    if (s.id !== dynamicSection.id) return s;
+                                    const cfs = [...(s.customFields || [])];
+                                    cfs[fIdx] = { ...cfs[fIdx], value: e.target.value };
+                                    return { ...s, customFields: cfs };
+                                  });
+                                  setDynamicSections(next);
+                                  handleFieldUpdate('dynamicSections', next);
+                                }}
+                                placeholder="Value"
+                                className={`flex-1 px-2 py-1 text-xs rounded-lg border ${theme.cardBorder} ${theme.cardBg} ${theme.textPrimary} outline-none`}
+                              />
+                              <button
+                                type="button"
+                                aria-label="Remove detail"
+                                onClick={() => {
+                                  const next = (activeProfile.dynamicSections || []).map((s) => {
+                                    if (s.id !== dynamicSection.id) return s;
+                                    return {
+                                      ...s,
+                                      customFields: (s.customFields || []).filter((_, i) => i !== fIdx),
+                                    };
+                                  });
+                                  setDynamicSections(next);
+                                  handleFieldUpdate('dynamicSections', next);
+                                }}
+                                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = (activeProfile.dynamicSections || []).map((s) => {
+                                if (s.id !== dynamicSection.id) return s;
+                                return {
+                                  ...s,
+                                  customFields: [
+                                    ...(s.customFields || []),
+                                    {
+                                      id: `dcf-${Date.now()}`,
+                                      label: 'Detail',
+                                      value: '',
+                                      type: 'text' as const,
+                                      visible: true,
+                                    },
+                                  ],
+                                };
+                              });
+                              setDynamicSections(next);
+                              handleFieldUpdate('dynamicSections', next);
+                            }}
+                            className={`w-full py-2 px-3 rounded-xl border border-dashed ${theme.cardBorder} text-xs font-semibold ${theme.textPrimary} flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-80`}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Add Detail</span>
+                          </button>
                         </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between mb-4">
+                            <h2 className={`text-sm font-bold tracking-tight ${theme.textPrimary}`}>
+                              {dynamicSection.title}
+                            </h2>
+                          </div>
+                          {dynamicSection.data && (
+                            <p className={`text-sm ${theme.textSecondary} mb-3 break-words`}>{dynamicSection.data}</p>
+                          )}
+                          {dynamicSection.customFields && dynamicSection.customFields.length > 0 && (
+                            <div className={`grid grid-cols-1 ${isMobilePreview ? '' : '@md:grid-cols-2'} gap-3`}>
+                              {dynamicSection.customFields.map((field) => (
+                                <div key={field.id} className={`p-3 rounded-lg border min-w-0 ${theme.divider} ${theme.subCardBg}`}>
+                                  <div className={`text-xs font-medium ${theme.textSecondary}`}>{field.label}</div>
+                                  <div className={`text-sm font-semibold break-words ${theme.textPrimary}`}>{field.value}</div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   );
@@ -894,50 +1239,204 @@ export function AvtiveDigitalCard({
             }
           };
 
-          const renderSection = (sectionKey: string) => {
-            const content = renderSectionContent(sectionKey);
-            if (!content) return null;
+          const extraAliases: Record<string, string[]> = {
+            personalDetails: ['about', 'personal'],
+            contactInfo: ['contact'],
+            projects: ['portfolio'],
+            socialLinks: ['socials'],
+            certifications: ['certificates'],
+            customFields: ['custom-fields', 'enhanceProfile'],
+            teamMembers: ['team'],
+            companyInfo: ['company'],
+            virtualCard: ['virtual-card', 'nfc', 'nfcCard'],
+            volunteer: ['volunteerExperiences'],
+            honorsAwards: ['honors', 'awards'],
+            backgrounds: ['themes', 'background-themes'],
+          };
 
-            const canonicalKey = normalizeSectionKey(sectionKey);
-            const extraAliases: Record<string, string> = {
-              about: 'personalDetails',
-              personalDetails: 'about',
-              contact: 'contactInfo',
-              contactInfo: 'contact',
-              projects: 'portfolio',
-              portfolio: 'projects',
-              socialLinks: 'socials',
-              socials: 'socialLinks',
-              certifications: 'certificates',
-              certificates: 'certifications',
-              'custom-fields': 'customFields',
-              customFields: 'custom-fields',
-              teamMembers: 'team',
-              team: 'teamMembers',
-              company: 'companyInfo',
-              companyInfo: 'company',
-              'virtual-card': 'virtualCard',
-              virtualCard: 'virtual-card'
-            };
-            const alias = extraAliases[sectionKey] || (sectionKey !== canonicalKey ? canonicalKey : undefined);
+          const renderableItems = effectiveOrder
+            .map((sectionKey) => {
+              const content = renderSectionContent(sectionKey);
+              if (!content) return null;
+              const canonicalKey = normalizeSectionKey(sectionKey);
+              const dynSec = (activeProfile.dynamicSections || []).find(
+                (s) => s.key === sectionKey || s.id === sectionKey || s.key === canonicalKey
+              );
+              return { sectionKey, canonicalKey, dynSec, content };
+            })
+            .filter(
+              (
+                item
+              ): item is {
+                sectionKey: string;
+                canonicalKey: string;
+                dynSec: DynamicSection | undefined;
+                content: React.ReactElement;
+              } => Boolean(item)
+            );
+
+          if (isEditing) {
+            const renderableKeys = renderableItems.map((item) => item.sectionKey);
+            const hiddenCount = renderableItems.filter(
+              (item) => item.canonicalKey !== 'backgrounds' && !isOwnerVisibleSetting(item.sectionKey)
+            ).length;
 
             return (
-              <div
-                key={sectionKey}
-                id={`section-${canonicalKey}`}
-                data-section={canonicalKey}
-                className="scroll-mt-16 relative"
-              >
-                {alias && alias !== canonicalKey && <div id={`section-${alias}`} className="absolute -top-16" />}
-                {sectionKey !== canonicalKey && <div id={`section-${sectionKey}`} className="absolute -top-16" />}
-                {content}
+              <div className={`flex flex-col min-w-0 border-t ${theme.divider}`}>
+                {hiddenCount > 0 && (
+                  <div className={`px-4 @md:px-6 @2xl:px-8 py-2 flex items-center justify-between border-b ${theme.divider} ${theme.subCardBg}`}>
+                    <span className={`text-[11px] font-medium ${theme.textMuted}`}>
+                      {hiddenCount} hidden {hiddenCount === 1 ? 'section' : 'sections'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleRestoreAllHidden}
+                      className={`text-[11px] font-semibold ${theme.accentText} inline-flex items-center gap-1 cursor-pointer hover:underline`}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Show {hiddenCount} hidden</span>
+                    </button>
+                  </div>
+                )}
+
+                <Reorder.Group
+                  axis="y"
+                  values={renderableKeys}
+                  onReorder={(newOrder) => {
+                    const remaining = effectiveOrder.filter((k) => !renderableKeys.includes(k));
+                    const merged = [...newOrder, ...remaining];
+                    setSectionOrder(merged);
+                    updateField('sectionOrder', merged);
+                  }}
+                  className={`flex flex-col min-w-0 divide-y ${theme.divider}`}
+                >
+                  {renderableItems.map((item, idx) => {
+                    const label =
+                      item.dynSec?.title ||
+                      INLINE_SECTION_LABELS[item.canonicalKey] ||
+                      item.sectionKey;
+                    const visibleFlag = isOwnerVisibleSetting(item.sectionKey);
+                    const aliases = extraAliases[item.canonicalKey] || [];
+                    const canDelete = item.canonicalKey !== 'virtualCard' && item.canonicalKey !== 'backgrounds';
+                    const isCollapsed = Boolean(collapsedSections[item.sectionKey] ?? collapsedSections[item.canonicalKey]);
+
+                    return (
+                      <InlineEditableSectionWrapper
+                        key={item.sectionKey}
+                        reorderValue={item.sectionKey}
+                        sectionKey={item.sectionKey}
+                        canonicalKey={item.canonicalKey}
+                        aliases={aliases}
+                        label={label}
+                        index={idx}
+                        total={renderableItems.length}
+                        isVisible={visibleFlag}
+                        isCollapsed={isCollapsed}
+                        theme={theme}
+                        canDelete={canDelete}
+                        isDynamicSection={Boolean(item.dynSec)}
+                        onMoveUp={() => handleMoveOrderedSection(idx, 'up', renderableKeys)}
+                        onMoveDown={() => handleMoveOrderedSection(idx, 'down', renderableKeys)}
+                        onToggleVisibility={() => {
+                          if (item.dynSec) {
+                            const nextDyn = (activeProfile.dynamicSections || []).map((s) =>
+                              s.id === item.dynSec!.id ? { ...s, visible: !visibleFlag } : s
+                            );
+                            setDynamicSections(nextDyn);
+                            handleFieldUpdate('dynamicSections', nextDyn);
+                          } else {
+                            handleToggleSectionVisibility(item.sectionKey);
+                          }
+                        }}
+                        onToggleCollapse={() =>
+                          setCollapsedSections((prev) => ({
+                            ...prev,
+                            [item.sectionKey]: !isCollapsed,
+                            [item.canonicalKey]: !isCollapsed,
+                          }))
+                        }
+                        onConfirmDelete={
+                          canDelete ? () => handleConfirmSectionDelete(item.sectionKey) : undefined
+                        }
+                      >
+                        {item.content}
+                      </InlineEditableSectionWrapper>
+                    );
+                  })}
+                </Reorder.Group>
+
+                {/* Inline Add Custom Section */}
+                <div className={`${isMobilePreview ? 'px-4' : 'px-4 @md:px-6 @2xl:px-8'} py-4 ${theme.cardBg} border-t ${theme.divider}`}>
+                  {isAddingCustomSection ? (
+                    <div className={`rounded-2xl border ${theme.cardBorder} ${theme.subCardBg} p-3.5 space-y-2.5`}>
+                      <div className={`flex items-center gap-2 text-xs font-bold ${theme.textPrimary}`}>
+                        <Layers className="w-4 h-4" />
+                        <span>New Custom Section</span>
+                      </div>
+                      <div className="flex flex-col @md:flex-row items-stretch @md:items-center gap-2">
+                        <input
+                          type="text"
+                          value={newSectionTitle}
+                          onChange={(e) => setNewSectionTitle(e.target.value)}
+                          placeholder="e.g., Speaking Engagements, Open Source..."
+                          className={`flex-1 px-3 py-2 text-xs rounded-xl border ${theme.cardBorder} ${theme.cardBg} ${theme.textPrimary} outline-none`}
+                        />
+                        <div className="flex items-center gap-2 justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setIsAddingCustomSection(false)}
+                            className={`px-3 py-2 rounded-xl border ${theme.cardBorder} text-xs font-semibold ${theme.textSecondary} cursor-pointer`}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleAddDynamicSection}
+                            disabled={!newSectionTitle.trim()}
+                            className={`px-3 py-2 rounded-xl ${theme.btnPrimary} text-xs font-bold cursor-pointer disabled:opacity-40`}
+                          >
+                            Create
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingCustomSection(true)}
+                      className={`w-full py-2.5 px-4 rounded-2xl border border-dashed ${theme.cardBorder} ${theme.subCardBg} text-xs font-semibold ${theme.textPrimary} flex items-center justify-center gap-2 transition-colors cursor-pointer hover:opacity-85`}
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Add Custom Section</span>
+                    </button>
+                  )}
+                </div>
               </div>
             );
-          };
+          }
 
           return (
             <div className={`flex flex-col min-w-0 border-t ${theme.divider} divide-y ${theme.divider}`}>
-              {effectiveOrder.map(renderSection)}
+              {renderableItems.map((item) => {
+                const aliases = extraAliases[item.canonicalKey] || [];
+                const primaryAlias = aliases[0] || (item.sectionKey !== item.canonicalKey ? item.canonicalKey : undefined);
+                return (
+                  <div
+                    key={item.sectionKey}
+                    id={`section-${item.canonicalKey}`}
+                    data-section={item.canonicalKey}
+                    className="scroll-mt-16 relative"
+                  >
+                    {primaryAlias && primaryAlias !== item.canonicalKey && (
+                      <div id={`section-${primaryAlias}`} className="absolute -top-16" />
+                    )}
+                    {item.sectionKey !== item.canonicalKey && (
+                      <div id={`section-${item.sectionKey}`} className="absolute -top-16" />
+                    )}
+                    {item.content}
+                  </div>
+                );
+              })}
             </div>
           );
         })()}

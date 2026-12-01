@@ -27,6 +27,7 @@ import { getThemeConfig } from '@/components/ui/themeStyles';
 import { downloadVCard } from '@/lib/vcard';
 import { generateCardPdf } from '@/lib/cardPdfGenerator';
 import { ExchangeContactModal } from '@/components/modals/ExchangeContactModal';
+import { QRFullscreenModal } from '@/components/modals/QRFullscreenModal';
 import { ResumeViewerModal } from '@/components/modals/ResumeViewerModal';
 import { ProjectDetailModal } from '@/components/modals/ProjectDetailModal';
 
@@ -37,6 +38,7 @@ interface SharedProfileClientProps {
 
 export function SharedProfileClient({ result, isBotPreview = false }: SharedProfileClientProps) {
   const [isConnectOpen, setIsConnectOpen] = useState(false);
+  const [isQROpen, setIsQROpen] = useState(false);
   const [isResumeOpen, setIsResumeOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
@@ -321,7 +323,7 @@ export function SharedProfileClient({ result, isBotPreview = false }: SharedProf
             onSaveContact={() => downloadVCard(profile)}
             onOpenShare={handleShareCurrentLink}
             onOpenConnect={() => setIsConnectOpen(true)}
-            onOpenQRModal={() => {}}
+            onOpenQRModal={() => setIsQROpen(true)}
             onOpenResumeModal={() => {
               if (canDownloadResume) setIsResumeOpen(true);
             }}
@@ -341,7 +343,7 @@ export function SharedProfileClient({ result, isBotPreview = false }: SharedProf
                 onSaveContact={() => downloadVCard(profile)}
                 onOpenShare={handleShareCurrentLink}
                 onOpenConnect={() => setIsConnectOpen(true)}
-                onOpenQRModal={() => { }}
+                onOpenQRModal={() => setIsQROpen(true)}
                 onOpenResumeModal={() => {
                   if (canDownloadResume) setIsResumeOpen(true);
                 }}
@@ -358,6 +360,15 @@ export function SharedProfileClient({ result, isBotPreview = false }: SharedProf
           isOpen={isConnectOpen}
           onClose={() => setIsConnectOpen(false)}
           profile={profile}
+        />
+      )}
+
+      {isQROpen && (
+        <QRFullscreenModal
+          isOpen={isQROpen}
+          onClose={() => setIsQROpen(false)}
+          profile={profile}
+          customUrl={typeof window !== 'undefined' ? window.location.href : undefined}
         />
       )}
 

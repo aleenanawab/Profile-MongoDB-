@@ -1,20 +1,21 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { 
-  Users, 
-  ChevronLeft, 
-  ChevronRight, 
-  ExternalLink, 
-  Mail, 
-  RotateCw, 
-  Briefcase, 
+import {
+  Users,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Mail,
+  RotateCw,
+  Briefcase,
   Building,
   Sparkles
 } from 'lucide-react';
 import { TeamMemberItem } from '@/types/profile';
 import { ThemeConfig, getThemeConfig } from '@/components/ui/themeStyles';
 import { cn } from '@/lib/utils';
+import { DEFAULT_AVATAR } from '@/lib/defaultImages';
 
 export interface TeamLanyardRailProps {
   members?: TeamMemberItem[];
@@ -49,13 +50,17 @@ export function TeamLanyardRail({
 
   // Check for prefers-reduced-motion media query
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setPrefersReducedMotion(mediaQuery.matches);
+    if (!mediaQuery) return;
+    setPrefersReducedMotion(Boolean(mediaQuery.matches));
 
     const handler = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
-    mediaQuery.addEventListener('change', handler);
-    return () => mediaQuery.removeEventListener('change', handler);
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handler);
+      return () => mediaQuery.removeEventListener('change', handler);
+    }
+    return undefined;
   }, []);
 
   // Autoplay functionality: rotates through team cards gently unless paused or reduced-motion is on
@@ -116,7 +121,7 @@ export function TeamLanyardRail({
       setIsPaused(false);
       try {
         (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-      } catch {}
+      } catch { }
     }
   };
 
@@ -136,7 +141,7 @@ export function TeamLanyardRail({
   }
 
   return (
-    <section 
+    <section
       aria-label="Meet the Team Interactive Rail"
       className={cn(
         'w-full py-6 px-3 @md:px-6 relative overflow-hidden select-none',
@@ -222,7 +227,7 @@ export function TeamLanyardRail({
             >
               {/* Lanyard Fabric Strap */}
               <div className="flex flex-col items-center">
-                <div 
+                <div
                   className="w-3.5 h-8 bg-linear-to-b from-slate-800 to-slate-700 dark:from-zinc-600 dark:to-zinc-800 shadow-xs rounded-t-xs border-x border-black/20"
                   style={{
                     transformOrigin: 'top center',
@@ -287,9 +292,14 @@ export function TeamLanyardRail({
                       <div className="flex flex-col items-center text-center mt-4">
                         <div className="relative">
                           <img
-                            src={member.avatar || '/images/default-avatar.png'}
-                            alt={member.name}
-                            onError={(e) => { e.currentTarget.src = '/images/default-avatar.png'; }}
+                            src={(member.avatar && member.avatar.trim()) || DEFAULT_AVATAR}
+                            alt={member.name || 'Team Member'}
+                            onError={(e) => {
+                              if (!e.currentTarget.dataset.fallbackApplied) {
+                                e.currentTarget.dataset.fallbackApplied = '1';
+                                e.currentTarget.src = DEFAULT_AVATAR;
+                              }
+                            }}
                             className="w-18 h-18 @md:w-20 @md:h-20 rounded-2xl object-cover border-2 border-slate-200 dark:border-white/10 shadow-xs bg-slate-100 dark:bg-zinc-800"
                           />
                           <span className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white dark:border-zinc-900" title="Active Member" />

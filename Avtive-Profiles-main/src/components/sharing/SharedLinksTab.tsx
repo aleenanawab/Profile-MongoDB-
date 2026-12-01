@@ -283,7 +283,7 @@ export function SharedLinksTab({
   return (
     <div className="flex flex-col">
       {/* Search & Filters Header */}
-      <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-zinc-200 dark:border-zinc-800 space-y-3 shrink-0">
+      <div className="px-3.5 @md:px-5 pt-3.5 pb-3 border-b border-zinc-200 dark:border-zinc-800 space-y-3 shrink-0">
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
@@ -332,7 +332,7 @@ export function SharedLinksTab({
       </div>
 
       {/* Link Records */}
-      <div className="px-4 sm:px-5 py-3.5 space-y-3">
+      <div className="px-3.5 @md:px-5 py-3.5 space-y-3">
         {errorMsg && (
           <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -367,7 +367,7 @@ export function SharedLinksTab({
             return (
               <div
                 key={link.id}
-                className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.03] p-3.5 sm:p-4 space-y-3 shadow-2xs transition-colors"
+                className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.03] p-3 @md:p-4 space-y-3 shadow-2xs transition-colors"
               >
                 {/* Top Title + Status */}
                 <div className="flex items-start justify-between gap-2.5">
@@ -408,7 +408,7 @@ export function SharedLinksTab({
                 </div>
 
                 {/* Metadata Grid */}
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="grid grid-cols-1 @sm:grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
                   <div>
                     Shared: <span className="text-slate-800 dark:text-slate-200 font-medium">{formatDate(link.createdAt)}</span>
                   </div>
@@ -546,7 +546,7 @@ export function SharedLinksTab({
                 )}
 
                 {/* Action Buttons Row */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
+                <div className="grid grid-cols-2 @md:grid-cols-4 gap-1.5 pt-1">
                   <button
                     type="button"
                     disabled={link.status !== 'active' && !onSelectLinkForQr}

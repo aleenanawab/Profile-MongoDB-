@@ -77,13 +77,23 @@ export function SkillsSection({
   const isDirty = JSON.stringify(skillsDraft) !== JSON.stringify(snapshot);
 
   const lastProfileIdRef = React.useRef(profile.id);
+  const wasSkillsEditingRef = React.useRef(isEditing);
   React.useEffect(() => {
     const isProfileSwitch = profile.id !== lastProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasSkillsEditingRef.current && !isEditing;
+    wasSkillsEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastProfileIdRef.current = profile.id;
       const nextSkills = normalizeSkillItems(profile.skills);
-      setSkillsDraft(nextSkills);
-      setSnapshot(nextSkills);
+      if (isProfileSwitch || exitedEdit || JSON.stringify(nextSkills) !== JSON.stringify(snapshot)) {
+        setSkillsDraft(nextSkills);
+        setSnapshot(nextSkills);
+      }
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(undefined);
+      }
       return;
     }
 
@@ -94,7 +104,7 @@ export function SkillsSection({
         setSnapshot(incoming);
       }
     }
-  }, [profile.id, profile.skills, isDirty, snapshot]);
+  }, [isEditing, profile.id, profile.skills, isDirty, snapshot]);
 
   const updateSkills = (next: SkillItem[]) => {
     setSkillsDraft(next);
@@ -167,9 +177,10 @@ export function SkillsSection({
     const item = skillsDraft[index];
     const currentPinnedCount = skillsDraft.filter((s) => s.pinned).length;
     if (!item.pinned && currentPinnedCount >= 3) {
-      alert('You can only pin up to 3 top skills.');
+      setErrorMessage('You can only pin up to 3 top skills.');
       return;
     }
+    setErrorMessage(undefined);
     handleUpdateSkill(index, { pinned: !item.pinned });
   };
 
@@ -182,7 +193,7 @@ export function SkillsSection({
       onClick={() => canEdit && !isEditing && onSelectSection?.('skills', 'skills')}
       className={`px-4 @md:px-6 @2xl:px-8 py-5 space-y-4 text-left border-b ${theme.divider} ${theme.cardBg} transition-all relative ${canEdit && !isEditing ? 'cursor-pointer group/skills hover:bg-zinc-100/70 dark:hover:bg-white/[0.04]' : ''
         }`}
-      title={canEdit && !isEditing ? 'Click to edit Skills in Studio' : undefined}
+      title={canEdit && !isEditing ? 'Click to edit Skills' : undefined}
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -249,7 +260,7 @@ export function SkillsSection({
                 <select
                   value={skill.category || 'Industry Knowledge'}
                   onChange={(e) => handleUpdateSkill(idx, { category: e.target.value })}
-                  className="h-10 min-h-[40px] text-[11px] px-2.5 py-1 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 cursor-pointer"
+                  className="h-10 min-h-[40px] min-w-0 max-w-full flex-1 @md:flex-none text-[11px] px-2.5 py-1 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 cursor-pointer"
                 >
                   <option value="Technical Skills">Technical Skills</option>
                   <option value="Industry Knowledge">Industry Knowledge</option>
@@ -260,7 +271,7 @@ export function SkillsSection({
                 <select
                   value={skill.level || 'Intermediate'}
                   onChange={(e) => handleUpdateSkill(idx, { level: e.target.value as any })}
-                  className="h-10 min-h-[40px] text-[11px] px-2.5 py-1 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 cursor-pointer"
+                  className="h-10 min-h-[40px] min-w-0 max-w-full text-[11px] px-2.5 py-1 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 cursor-pointer"
                 >
                   <option value="Beginner">Beginner</option>
                   <option value="Intermediate">Intermediate</option>
@@ -375,13 +386,23 @@ export function ServicesSection({
   const isDirty = JSON.stringify(servicesDraft) !== JSON.stringify(snapshot);
 
   const lastServicesProfileIdRef = React.useRef(profile.id);
+  const wasServicesEditingRef = React.useRef(isEditing);
   React.useEffect(() => {
     const isProfileSwitch = profile.id !== lastServicesProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasServicesEditingRef.current && !isEditing;
+    wasServicesEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastServicesProfileIdRef.current = profile.id;
       const nextServices = profile.services || [];
-      setServicesDraft(nextServices);
-      setSnapshot(nextServices);
+      if (isProfileSwitch || exitedEdit || JSON.stringify(nextServices) !== JSON.stringify(snapshot)) {
+        setServicesDraft(nextServices);
+        setSnapshot(nextServices);
+      }
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(undefined);
+      }
       return;
     }
 
@@ -392,7 +413,7 @@ export function ServicesSection({
         setSnapshot(incoming);
       }
     }
-  }, [profile.id, profile.services, isDirty, snapshot]);
+  }, [isEditing, profile.id, profile.services, isDirty, snapshot]);
 
   const updateServices = (next: ServiceItem[]) => {
     setServicesDraft(next);

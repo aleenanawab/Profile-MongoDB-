@@ -2,16 +2,16 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { 
-  KeyRound, 
-  Mail, 
+import {
+  KeyRound,
+  Mail,
   Lock,
-  ArrowRight, 
-  ArrowLeft, 
-  Loader2, 
-  AlertCircle, 
-  CheckCircle2, 
-  ShieldCheck, 
+  ArrowRight,
+  ArrowLeft,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  ShieldCheck,
   Sparkles,
   Copy,
   Check,
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
 import { PasswordStrengthMeter } from '@/components/ui/premium-auth';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 
 export default function ForgotPasswordClient() {
   const [identifier, setIdentifier] = useState('');
@@ -88,10 +89,16 @@ export default function ForgotPasswordClient() {
         })
       });
 
-      const data = await res.json();
+      const { data } = await safeParseJsonResponse<Record<string, any>>(res);
 
-      if (!res.ok) {
-        setErrorMessage(data.error || 'Failed to reset password. Please check your recovery code.');
+      if (!res.ok || !data) {
+        setErrorMessage(
+          resolveApiErrorMessage(
+            res,
+            data,
+            'Failed to reset password. Please check your recovery code.'
+          )
+        );
         setIsLoading(false);
         return;
       }
@@ -166,7 +173,7 @@ export default function ForgotPasswordClient() {
       {/* Right Column: Reset Password Form */}
       <div className="lg:col-span-7">
         <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-[#111111] border border-zinc-200 dark:border-zinc-800 shadow-xl space-y-5 text-left">
-          
+
           <div className="space-y-1">
             <h2 className="text-xl font-bold text-slate-900 dark:text-white">Account Recovery</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">

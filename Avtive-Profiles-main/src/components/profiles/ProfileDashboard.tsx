@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -30,6 +30,8 @@ import {
 } from 'lucide-react';
 import { ProfileData, UserSession, ProfileTheme } from '@/types/profile';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
+import { DEFAULT_AVATAR } from '@/lib/defaultImages';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 
 interface ProfileDashboardProps {
   initialProfiles: ProfileData[];
@@ -45,6 +47,7 @@ export function ProfileDashboard({ initialProfiles, user }: ProfileDashboardProp
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [isCurrentProfileDropdownOpen, setIsCurrentProfileDropdownOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -84,9 +87,9 @@ export function ProfileDashboard({ initialProfiles, user }: ProfileDashboardProp
 
     // 2. Fetch fresh list from server
     fetch('/api/profile/list')
-      .then((res) => res.json())
+      .then((res) => (res.ok ? safeParseJsonResponse(res).then((r) => r.data) : null))
       .then((data) => {
-        if (data.profiles && Array.isArray(data.profiles) && data.profiles.length > 0) {
+        if (data?.profiles && Array.isArray(data.profiles) && data.profiles.length > 0) {
           setProfiles((prev) => {
             const serverProfiles: ProfileData[] = data.profiles;
             const merged = [...serverProfiles];
@@ -143,9 +146,24 @@ export function ProfileDashboard({ initialProfiles, user }: ProfileDashboardProp
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const showToast = (msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3000);
   };
 
   const getThemeDisplay = (theme?: ProfileTheme | string) => {
@@ -182,12 +200,12 @@ export function ProfileDashboard({ initialProfiles, user }: ProfileDashboardProp
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ profileId: profile.id })
       });
-      const data = await res.json();
-      if (res.ok && data.profile) {
+      const { data } = await safeParseJsonResponse(res);
+      if (res.ok && data?.profile) {
         setProfiles((prev) => [...prev, data.profile]);
         showToast(`✓ Duplicated profile "${data.profile.profileName}"`);
       } else {
-        showToast(`Failed: ${data.error || 'Could not duplicate'}`);
+        showToast(`Failed: ${resolveApiErrorMessage(res, data, 'Could not duplicate')}`);
       }
     } catch (err) {
       console.error(err);
@@ -207,8 +225,8 @@ export function ProfileDashboard({ initialProfiles, user }: ProfileDashboardProp
         showToast('✓ Profile deleted successfully.');
         setDeletingId(null);
       } else {
-        const data = await res.json();
-        showToast(`Failed: ${data.error || 'Could not delete'}`);
+        const { data } = await safeParseJsonResponse(res);
+        showToast(`Failed: ${resolveApiErrorMessage(res, data, 'Could not delete')}`);
       }
     } catch (err) {
       console.error(err);
@@ -268,68 +286,72 @@ export function ProfileDashboard({ initialProfiles, user }: ProfileDashboardProp
           {profiles.map((p) => {
             const isActive = p.id === activeProfile?.id;
 
-          return (
-            <div
-              key={p.id}
-              onClick={() => setActiveProfileId(p.id)}
-              className={`p-4 sm:p-5 rounded-3xl border transition-all flex flex-col justify-between cursor-pointer ${
-                isActive
+            return (
+              <div
+                key={p.id}
+                onClick={() => setActiveProfileId(p.id)}
+                className={`p-4 sm:p-5 rounded-3xl border transition-all flex flex-col justify-between cursor-pointer ${isActive
                   ? 'bg-zinc-50 dark:bg-zinc-900 border-zinc-900 dark:border-white shadow-md ring-1 ring-zinc-900/20 dark:ring-white/25'
                   : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 shadow-xs'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="relative w-12 h-12 rounded-full overflow-hidden border-2 border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 shrink-0">
-                      {p.avatar ? (
-                        <img
-                          src={p.avatar}
-                          alt={p.name}
-                          onError={(e) => { e.currentTarget.src = '/images/default-avatar.png'; }}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center font-bold text-zinc-700 dark:text-zinc-200 text-sm bg-zinc-100 dark:bg-zinc-800">
-                          {(p.profileName || p.name || 'U').charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                  }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="relative w-12 h-12 rounded-full overflow-hidden border-2 border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 shrink-0">
+                        {p.avatar && p.avatar.trim() ? (
+                          <img
+                            src={p.avatar.trim()}
+                            alt={p.name}
+                            onError={(e) => {
+                              if (!e.currentTarget.dataset.fallbackApplied) {
+                                e.currentTarget.dataset.fallbackApplied = '1';
+                                e.currentTarget.src = DEFAULT_AVATAR;
+                              }
+                            }}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center font-bold text-zinc-700 dark:text-zinc-200 text-sm bg-zinc-100 dark:bg-zinc-800">
+                            {(p.profileName || p.name || 'U').charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-zinc-950 dark:text-white leading-tight truncate">
+                          {p.profileName || p.name}
+                        </h3>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">{p.designation || 'Professional'}</p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-bold text-zinc-950 dark:text-white leading-tight truncate">
-                        {p.profileName || p.name}
-                      </h3>
-                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">{p.designation || 'Professional'}</p>
+                    {isActive && (
+                      <span className="px-2 py-0.5 rounded-md bg-black dark:bg-white text-white dark:text-black font-mono text-[10px] font-extrabold shrink-0">
+                        ACTIVE
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5 py-3 border-y border-zinc-200 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300">
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500 dark:text-zinc-400">Type</span>
+                      <span className="font-semibold capitalize text-zinc-950 dark:text-white">{p.type || 'Individual'}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500 dark:text-zinc-400">Organization</span>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate ml-2">{p.company || 'Personal'}</span>
                     </div>
                   </div>
-                  {isActive && (
-                    <span className="px-2 py-0.5 rounded-md bg-black dark:bg-white text-white dark:text-black font-mono text-[10px] font-extrabold shrink-0">
-                      ACTIVE
-                    </span>
-                  )}
                 </div>
 
-                <div className="space-y-1.5 py-3 border-y border-zinc-200 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300">
-                  <div className="flex justify-between">
-                    <span className="text-zinc-500 dark:text-zinc-400">Type</span>
-                    <span className="font-semibold capitalize text-zinc-950 dark:text-white">{p.type || 'Individual'}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-500 dark:text-zinc-400">Organization</span>
-                    <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate ml-2">{p.company || 'Personal'}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="pt-4 mt-2 flex items-center justify-between gap-1.5 sm:gap-2">
-                <Link
-                  href={`/profile/${encodeURIComponent(p.slug || p.id)}?edit=true`}
-                  className="flex-1 min-w-0 min-h-[44px] py-2 px-2.5 sm:px-3 rounded-xl bg-black hover:bg-zinc-800 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-black text-xs font-bold text-center border border-black dark:border-white flex items-center justify-center gap-1 sm:gap-1.5"
-                >
-                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Edit Studio</span>
-                </Link>
+                {/* Action Buttons */}
+                <div className="pt-4 mt-2 flex items-center justify-between gap-1.5 sm:gap-2">
+                  <Link
+                    href={`/profile/${encodeURIComponent(p.slug || p.id)}?edit=true`}
+                    className="flex-1 min-w-0 min-h-[44px] py-2 px-2.5 sm:px-3 rounded-xl bg-black hover:bg-zinc-800 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-black text-xs font-bold text-center border border-black dark:border-white flex items-center justify-center gap-1 sm:gap-1.5"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Edit Studio</span>
+                  </Link>
 
                   <Link
                     href={`/profile/${p.slug || p.id}`}
@@ -385,64 +407,69 @@ export function ProfileDashboard({ initialProfiles, user }: ProfileDashboardProp
         ) : (
           <div className="space-y-2.5 max-h-[500px] overflow-y-auto">
             {profiles.map((p) => {
-            const isActive = p.id === activeProfile?.id;
-            return (
-              <div
-                key={p.id}
-                onClick={() => setActiveProfileId(p.id)}
-                className={`p-3 rounded-2xl border transition-all cursor-pointer ${
-                  isActive ? 'bg-zinc-50 dark:bg-zinc-900 border-zinc-900 dark:border-white shadow-xs' : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="relative w-9 h-9 rounded-full overflow-hidden border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 shrink-0">
-                      {p.avatar ? (
-                        <img 
-                          src={p.avatar} 
-                          alt={p.name} 
-                          onError={(e) => { e.currentTarget.src = '/images/default-avatar.png'; }}
-                          className="w-full h-full object-cover" 
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center font-bold text-zinc-700 dark:text-zinc-200 text-xs bg-zinc-100 dark:bg-zinc-800">
-                          {(p.profileName || p.name || 'U').charAt(0).toUpperCase()}
-                        </div>
-                      )}
+              const isActive = p.id === activeProfile?.id;
+              return (
+                <div
+                  key={p.id}
+                  onClick={() => setActiveProfileId(p.id)}
+                  className={`p-3 rounded-2xl border transition-all cursor-pointer ${
+                    isActive ? 'bg-zinc-50 dark:bg-zinc-900 border-zinc-900 dark:border-white shadow-xs' : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="relative w-9 h-9 rounded-full overflow-hidden border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 shrink-0">
+                        {p.avatar && p.avatar.trim() ? (
+                          <img
+                            src={p.avatar.trim()}
+                            alt={p.name}
+                            onError={(e) => {
+                              if (!e.currentTarget.dataset.fallbackApplied) {
+                                e.currentTarget.dataset.fallbackApplied = '1';
+                                e.currentTarget.src = DEFAULT_AVATAR;
+                              }
+                            }}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center font-bold text-zinc-700 dark:text-zinc-200 text-xs bg-zinc-100 dark:bg-zinc-800">
+                            {(p.profileName || p.name || 'U').charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <h3 className="text-xs font-bold text-zinc-950 dark:text-white">{p.profileName || p.name}</h3>
+                        <p className="text-[10px] text-zinc-500 dark:text-zinc-400">{p.designation}</p>
+                      </div>
                     </div>
-                    <div>
-                      <h3 className="text-xs font-bold text-zinc-950 dark:text-white">{p.profileName || p.name}</h3>
-                      <p className="text-[10px] text-zinc-500 dark:text-zinc-400">{p.designation}</p>
-                    </div>
+                    {isActive && (
+                      <span className="w-2 h-2 rounded-full bg-zinc-950 dark:bg-white" />
+                    )}
                   </div>
-                  {isActive && (
-                    <span className="w-2 h-2 rounded-full bg-zinc-950 dark:bg-white" />
-                  )}
-                </div>
 
-                <div className="flex items-center gap-2 pt-1 border-t border-zinc-200 dark:border-zinc-800">
-                  <Link
-                    href={`/profile/${encodeURIComponent(p.slug || p.id)}?edit=true`}
-                    className="flex-1 min-h-[44px] py-1.5 text-xs font-bold text-center rounded-xl bg-black text-white dark:bg-white dark:text-black flex items-center justify-center"
-                  >
-                    Edit
-                  </Link>
-                  <Link
-                    href={`/profile/${p.slug || p.id}`}
-                    className="flex-1 min-h-[44px] py-1.5 text-xs font-semibold text-center rounded-xl bg-zinc-100 text-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 flex items-center justify-center"
-                  >
-                    View
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={(e) => handleCopyLink(p, e)}
-                    className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-zinc-100 text-zinc-600 hover:text-zinc-950 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:text-white cursor-pointer"
-                    aria-label="Copy link"
-                  >
-                    <Copy className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-2 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+                    <Link
+                      href={`/profile/${encodeURIComponent(p.slug || p.id)}?edit=true`}
+                      className="flex-1 min-h-[44px] py-1.5 text-xs font-bold text-center rounded-xl bg-black text-white dark:bg-white dark:text-black flex items-center justify-center"
+                    >
+                      Edit
+                    </Link>
+                    <Link
+                      href={`/profile/${p.slug || p.id}`}
+                      className="flex-1 min-h-[44px] py-1.5 text-xs font-semibold text-center rounded-xl bg-zinc-100 text-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 flex items-center justify-center"
+                    >
+                      View
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={(e) => handleCopyLink(p, e)}
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-zinc-100 text-zinc-600 hover:text-zinc-950 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:text-white cursor-pointer"
+                      aria-label="Copy link"
+                    >
+                      <Copy className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-              </div>
               );
             })}
           </div>
@@ -450,30 +477,30 @@ export function ProfileDashboard({ initialProfiles, user }: ProfileDashboardProp
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
-      <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between px-2 text-zinc-500 dark:text-zinc-400">
-        <Link href="/" className="min-w-[44px] min-h-[44px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white">
-          <Home className="w-4 h-4" />
-          <span className="text-[10px]">Home</span>
-        </Link>
-        <Link href="/dashboard" className="min-w-[44px] min-h-[44px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 text-zinc-950 dark:text-white font-bold">
-          <Users className="w-4 h-4" />
-          <span className="text-[10px]">Profiles</span>
-        </Link>
-        <Link href={`/profile/${activeProfile?.slug || activeProfile?.id || ''}?share=true`} className="min-w-[44px] min-h-[44px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white">
-          <Share2 className="w-4 h-4" />
-          <span className="text-[10px]">Share</span>
-        </Link>
-      </div>
-    </div>
-  );
+                  <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between px-2 text-zinc-500 dark:text-zinc-400">
+                    <Link href="/" className="min-w-[44px] min-h-[44px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white">
+                      <Home className="w-4 h-4" />
+                      <span className="text-[10px]">Home</span>
+                    </Link>
+                    <Link href="/dashboard" className="min-w-[44px] min-h-[44px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 text-zinc-950 dark:text-white font-bold">
+                      <Users className="w-4 h-4" />
+                      <span className="text-[10px]">Profiles</span>
+                    </Link>
+                    <Link href={`/profile/${activeProfile?.slug || activeProfile?.id || ''}?share=true`} className="min-w-[44px] min-h-[44px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white">
+                      <Share2 className="w-4 h-4" />
+                      <span className="text-[10px]">Share</span>
+                    </Link>
+                  </div>
+                </div>
+                );
 
-  return (
-    <DualScreenWorkspace
-      workflowTitle="Workspaces Dashboard"
-      workflowSubtitle="Manage Multiple Digital Pass Identities"
-      currentUrlPath="/dashboard"
-      desktopContent={desktopView}
-      mobileContent={mobileView}
-    />
-  );
+                return (
+                <DualScreenWorkspace
+                  workflowTitle="Workspaces Dashboard"
+                  workflowSubtitle="Manage Multiple Digital Pass Identities"
+                  currentUrlPath="/dashboard"
+                  desktopContent={desktopView}
+                  mobileContent={mobileView}
+                />
+                );
 }

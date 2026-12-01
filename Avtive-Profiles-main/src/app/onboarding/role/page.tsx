@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Check, ArrowRight, User, Building2 } from 'lucide-react';
 import { ProfileType, ProfileTheme, normalizeProfileType } from '@/types/profile';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
+import { safeParseJsonResponse } from '@/lib/utils';
 
 const ROLE_OPTIONS: { id: ProfileType; title: string; icon: React.ElementType }[] = [
   {
@@ -30,8 +31,9 @@ function RoleStepContent() {
   // Returning users skip onboarding
   useEffect(() => {
     fetch('/api/auth/me')
-      .then((res) => res.json())
+      .then((res) => (res.ok ? safeParseJsonResponse(res).then((r) => r.data) : null))
       .then((data) => {
+        if (!data) return;
         if (data.user && data.onboardingCompleted && data.hasProfile) {
           const targetSlug = data.profileSlug || data.profiles?.[0]?.slug || data.profile?.slug || data.profile?.id || data.user.id;
           if (targetSlug) {

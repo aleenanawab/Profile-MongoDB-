@@ -31,6 +31,8 @@ type BackgroundTab = 'image' | 'video' | 'occasion';
 interface BackgroundSelectorCardProps {
   profile: ProfileData;
   theme: ThemeConfig;
+  defaultExpanded?: boolean;
+  expandTrigger?: number;
   onPreviewOccasionTheme?: (t: BackgroundTheme | null) => void;
   onUpdateFields: (patch: Partial<ProfileData>) => void;
   onShowToast?: (msg: string) => void;
@@ -39,15 +41,23 @@ interface BackgroundSelectorCardProps {
 export function BackgroundSelectorCard({
   profile,
   theme,
+  defaultExpanded = false,
+  expandTrigger,
   onPreviewOccasionTheme,
   onUpdateFields,
   onShowToast
 }: BackgroundSelectorCardProps) {
   const resolvedMode = resolveBackgroundMode(profile);
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(defaultExpanded);
   const [activeTab, setActiveTab] = useState<BackgroundTab>(
     resolvedMode === 'video' ? 'video' : resolvedMode === 'image' ? 'image' : 'occasion'
   );
+
+  React.useEffect(() => {
+    if (expandTrigger && expandTrigger > 0) {
+      setIsExpanded(true);
+    }
+  }, [expandTrigger]);
   const [imageUrlInput, setImageUrlInput] = useState(profile.customBackgroundImage || '');
   const [videoUrlInput, setVideoUrlInput] = useState(
     profile.customBackgroundVideo && !profile.customBackgroundVideo.startsWith('preset:')
@@ -198,8 +208,8 @@ export function BackgroundSelectorCard({
       />
 
       {/* Compact P3 Header Row */}
-      <div className="p-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="p-3.5 @md:p-4 flex flex-wrap @sm:flex-nowrap items-center justify-between gap-2.5 @md:gap-3">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
           {/* Miniature swatch */}
           <div className="w-10 h-10 rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-zinc-100 dark:bg-zinc-900 shrink-0 flex items-center justify-center relative">
             {resolvedMode === 'image' && profile.customBackgroundImage ? (
@@ -239,14 +249,14 @@ export function BackgroundSelectorCard({
               className="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 inline-flex items-center gap-1 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Reset</span>
+              <span className="hidden @md:inline">Reset</span>
             </button>
           )}
           <button
             type="button"
             onClick={handleOpenPicker}
             aria-expanded={isExpanded}
-            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-950 dark:text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="min-h-[36px] px-2.5 @md:px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-950 dark:text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <span>Change background</span>
             {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -256,7 +266,7 @@ export function BackgroundSelectorCard({
 
       {/* Expandable 3-Category Picker (Image | Animated Video | Occasion) */}
       {isExpanded && (
-        <div className="px-4 pb-4 pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-3.5">
+        <div className="px-3 @md:px-4 pb-4 pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-3.5">
           {/* Category Switcher */}
           <div
             role="tablist"
@@ -277,11 +287,10 @@ export function BackgroundSelectorCard({
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => setActiveTab(cat.id)}
-                  className={`min-h-[36px] px-2 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-black text-white dark:bg-white dark:text-black shadow-2xs'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
-                  }`}
+                  className={`min-h-[36px] px-2 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${isSelected
+                    ? 'bg-black text-white dark:bg-white dark:text-black shadow-2xs'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+                    }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{cat.label}</span>
@@ -299,7 +308,7 @@ export function BackgroundSelectorCard({
           {/* Category 1: Image */}
           {activeTab === 'image' && (
             <div className="space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 @md:grid-cols-4 gap-2">
                 {CURATED_IMAGE_BACKGROUNDS.map((preset) => {
                   const isActive =
                     resolvedMode === 'image' && profile.customBackgroundImage === preset.url;
@@ -308,11 +317,10 @@ export function BackgroundSelectorCard({
                       key={preset.id}
                       type="button"
                       onClick={() => handleApplyImage(preset.url)}
-                      className={`group rounded-xl overflow-hidden border text-left transition-all cursor-pointer ${
-                        isActive
-                          ? 'border-black dark:border-white ring-2 ring-black/20 dark:ring-white/25'
-                          : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'
-                      }`}
+                      className={`group rounded-xl overflow-hidden border text-left transition-all cursor-pointer ${isActive
+                        ? 'border-black dark:border-white ring-2 ring-black/20 dark:ring-white/25'
+                        : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'
+                        }`}
                     >
                       <div className="h-14 relative overflow-hidden" style={preset.previewStyle}>
                         <img
@@ -334,15 +342,15 @@ export function BackgroundSelectorCard({
                 })}
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex flex-col @md:flex-row gap-2">
                 <input
                   type="url"
                   value={imageUrlInput}
                   onChange={(e) => setImageUrlInput(e.target.value)}
                   placeholder="Paste background image URL..."
-                  className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
+                  className="flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => handleApplyImage(imageUrlInput)}
@@ -383,7 +391,7 @@ export function BackgroundSelectorCard({
           {/* Category 2: Animated Video */}
           {activeTab === 'video' && (
             <div className="space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 @md:grid-cols-4 gap-2">
                 {ANIMATED_VIDEO_PRESETS.map((preset) => {
                   const isActive =
                     resolvedMode === 'video' && profile.customBackgroundVideo === preset.id;
@@ -392,11 +400,10 @@ export function BackgroundSelectorCard({
                       key={preset.id}
                       type="button"
                       onClick={() => handleApplyVideo(preset.id)}
-                      className={`rounded-xl overflow-hidden border text-left transition-all cursor-pointer ${
-                        isActive
-                          ? 'border-black dark:border-white ring-2 ring-black/20 dark:ring-white/25'
-                          : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'
-                      }`}
+                      className={`rounded-xl overflow-hidden border text-left transition-all cursor-pointer ${isActive
+                        ? 'border-black dark:border-white ring-2 ring-black/20 dark:ring-white/25'
+                        : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'
+                        }`}
                     >
                       <div className="h-14 relative overflow-hidden">
                         <AnimatedVideoBackdrop variant={preset.variant} />
@@ -416,15 +423,15 @@ export function BackgroundSelectorCard({
                 })}
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex flex-col @md:flex-row gap-2">
                 <input
                   type="url"
                   value={videoUrlInput}
                   onChange={(e) => setVideoUrlInput(e.target.value)}
                   placeholder="Paste looping MP4 / WebM video URL..."
-                  className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
+                  className="flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => handleApplyVideo(videoUrlInput)}

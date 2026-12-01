@@ -3,19 +3,20 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { 
-  Building2, 
-  CheckCircle2, 
-  AlertCircle, 
-  Loader2, 
-  ArrowRight, 
-  UserCheck, 
+import {
+  Building2,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  ArrowRight,
+  UserCheck,
   LogOut,
   LogIn,
   ShieldCheck
 } from 'lucide-react';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
 import { UserSession } from '@/types/profile';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 
 interface InviteAcceptClientProps {
   initialToken: string;
@@ -46,9 +47,9 @@ export function InviteAcceptClient({ initialToken, session }: InviteAcceptClient
         body: JSON.stringify({ token: token.trim() })
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Failed to accept invitation.');
+      const { data } = await safeParseJsonResponse<{ company?: any; member?: any; error?: string }>(res);
+      if (!res.ok || !data) {
+        setError(resolveApiErrorMessage(res, data, 'Failed to accept invitation.'));
         return;
       }
 
@@ -93,7 +94,7 @@ export function InviteAcceptClient({ initialToken, session }: InviteAcceptClient
           <div className="flex-1">
             <span className="font-semibold block">{error}</span>
             {error.includes('different email') && (
-              <Link 
+              <Link
                 href={`/login?returnUrl=${encodeURIComponent(returnUrl)}`}
                 className="inline-block mt-1 font-bold text-zinc-900 dark:text-white underline hover:no-underline"
               >

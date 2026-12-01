@@ -5,20 +5,28 @@ import QRCode from 'qrcode';
 import { X, Download, QrCode } from 'lucide-react';
 import { ProfileData } from '@/types/profile';
 import { getThemeConfig } from '@/components/ui/themeStyles';
+import { DEFAULT_AVATAR } from '@/lib/defaultImages';
 
 interface QRFullscreenModalProps {
   isOpen: boolean;
   onClose: () => void;
   profile: ProfileData;
+  customUrl?: string;
 }
 
-export function QRFullscreenModal({ isOpen, onClose, profile }: QRFullscreenModalProps) {
+export function QRFullscreenModal({ isOpen, onClose, profile, customUrl }: QRFullscreenModalProps) {
   const [qrUrl, setQrUrl] = useState('');
   const theme = getThemeConfig(profile.theme || 'editorial');
   const identifier = profile.slug || profile.id;
-  const canonicalPublicUrl = typeof window !== 'undefined' 
-    ? `${window.location.origin}/profile/${identifier}` 
-    : `https://www.avtive.app/profile/${identifier}`;
+  const avatarSrc =
+    (typeof profile.avatar === 'string' && profile.avatar.trim()) ||
+    (typeof (profile as any).logoUrl === 'string' && (profile as any).logoUrl.trim()) ||
+    DEFAULT_AVATAR;
+  const canonicalPublicUrl =
+    customUrl ||
+    (typeof window !== 'undefined'
+      ? `${window.location.origin}/profile/${identifier}`
+      : `https://www.avtive.app/profile/${identifier}`);
 
   useEffect(() => {
     if (isOpen) {
@@ -58,10 +66,13 @@ export function QRFullscreenModal({ isOpen, onClose, profile }: QRFullscreenModa
         {/* Profile Identity */}
         <div className="flex flex-col items-center space-y-2 pt-2">
           <img
-            src={profile.avatar}
-            alt={profile.name}
+            src={avatarSrc}
+            alt={profile.name || 'Profile Photo'}
             onError={(e) => {
-              e.currentTarget.src = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=400&auto=format&fit=crop';
+              if (!e.currentTarget.dataset.fallbackApplied) {
+                e.currentTarget.dataset.fallbackApplied = '1';
+                e.currentTarget.src = DEFAULT_AVATAR;
+              }
             }}
             className="w-16 h-16 rounded-full object-cover border-2 border-white/20 shadow-md"
           />

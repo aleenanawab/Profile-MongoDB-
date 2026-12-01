@@ -40,15 +40,21 @@ export function AboutSection({
     aboutDraft !== getAbout(profile);
 
   const lastProfileIdRef = React.useRef(profile.id);
+  const wasEditingRef = React.useRef(isEditing);
   // Sync draft when external profile changes or edit mode toggles
   useEffect(() => {
     const isProfileSwitch = profile.id !== lastProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasEditingRef.current && !isEditing;
+    wasEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastProfileIdRef.current = profile.id;
       setTaglineDraft(profile.tagline || '');
       setAboutDraft(getAbout(profile));
-      setSaveStatus('idle');
-      setErrorMessage(null);
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(null);
+      }
       return;
     }
     if (!isDirty) {

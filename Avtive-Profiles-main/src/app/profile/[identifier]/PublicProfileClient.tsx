@@ -7,13 +7,17 @@ import {
   ProfileTheme,
   UserSession,
   ProjectItem,
-  ProfileType
+  ProfileType,
+  normalizeProfileType
 } from '@/types/profile';
 import { HeaderNav } from '@/components/layout/HeaderNav';
+import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
 import { AvtiveDigitalCard } from '@/components/card/AvtiveDigitalCard';
 import { getThemeConfig } from '@/components/ui/themeStyles';
 import { UnifiedShareWorkspace } from '@/components/sharing/UnifiedShareWorkspace';
 import { VisitorPublicShareView } from '@/components/sharing/VisitorPublicShareView';
+import { sanitizeProfileForShare, sanitizeProfileForAudience, ProfileAudienceMode } from '@/lib/sharing/sanitize';
+import { getPresetFieldsForProfile } from '@/lib/sharing/presets';
 import { ExchangeContactModal } from '@/components/modals/ExchangeContactModal';
 import { QRFullscreenModal } from '@/components/modals/QRFullscreenModal';
 import { ResumeViewerModal } from '@/components/modals/ResumeViewerModal';
@@ -26,7 +30,7 @@ import { usePortfolioTheme } from '@/context/ThemeContext';
 import { uploadImageToStorage } from '@/lib/imageCompression';
 import { isProfileDirty, diffProfile } from '@/lib/profileDiff';
 import { BackgroundTheme } from '@/data/backgroundThemes';
-import { ProfileEditorView } from '@/components/editor/ProfileEditorView';
+import { Loader2, Check, Smartphone } from 'lucide-react';
 import { ProfileBackgroundLayer, resolveBackgroundMode } from '@/components/editor/BackgroundRenderer';
 import {
   ProfileScreenMode,
@@ -34,6 +38,7 @@ import {
   buildProfileUrlForMode,
 } from '@/lib/profileScreenMode';
 import { SharePresetKey } from '@/types/sharing';
+import { safeParseJsonResponse } from '@/lib/utils';
 
 export interface PublicProfileClientProps {
   initialProfile: ProfileData;
@@ -98,12 +103,16 @@ function PublicProfileClientInner({
   const isEditing = screenMode === 'edit' && effectiveIsOwner;
   const isSharing = screenMode === 'share';
   const [previewViewMode, setPreviewViewMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [audiencePreview, setAudiencePreview] = useState<ProfileAudienceMode>('owner');
+  const [visitorIsConnected, setVisitorIsConnected] = useState(false);
+  const [updatedProfilesById, setUpdatedProfilesById] = useState<Record<string, ProfileData>>({});
   // Two independent sliders for Preview Sections Navigation:
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarPinned, setIsSidebarPinned] = useState(false);
   const closeTimerRef = React.useRef<NodeJS.Timeout | null>(null);
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTouchRef = React.useRef(false);
   const [shareTargetProfileId, setShareTargetProfileId] = useState<string>(initialProfile.id);
   const [shareDraftSelections, setShareDraftSelections] = useState<Record<string, string[]>>({});
@@ -118,18 +127,34 @@ function PublicProfileClientInner({
 
   const {
     liveProfile,
+    activeTheme: editorActiveTheme,
     savedBaseline,
     activeSection,
     setActiveSection,
+    isDirty,
+    autosaveStatus,
     isSaving,
     saveProfile,
     handleSwitchToProfile,
+    handleProfileSectionSaveSuccess,
     flushAutosave,
     discardUnsavedChanges,
     isUploadingAvatar,
     isUploadingCover,
-    updateProfilePartial
+    updateProfilePartial,
+    setAutosavePaused
   } = useProfileEditor();
+
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  useEffect(() => {
+    setAutosavePaused(confirmDiscard);
+  }, [confirmDiscard, setAutosavePaused]);
+  useEffect(() => {
+    return () => setAutosavePaused(false);
+  }, [setAutosavePaused]);
+  const [justSavedFeedback, setJustSavedFeedback] = useState(false);
+  const [editPhonePeek, setEditPhonePeek] = useState<'editor' | 'preview' | null>(null);
+  const [sharePhonePeek, setSharePhonePeek] = useState<'editor' | 'preview' | null>(null);
 
   const [currentDraft, setCurrentDraft] = useState<ProfileData>(profile);
 
@@ -144,7 +169,14 @@ function PublicProfileClientInner({
     setCurrentDraft(profile);
   }, [profile]);
 
-  const activeThemeConfig = getThemeConfig(activeTheme);
+  const resolvedActiveTheme: ProfileTheme = isEditing
+    ? (editorActiveTheme && editorActiveTheme !== 'default'
+      ? editorActiveTheme
+      : liveProfile.theme && liveProfile.theme !== 'default'
+        ? liveProfile.theme
+        : activeTheme)
+    : activeTheme;
+  const activeThemeConfig = getThemeConfig(resolvedActiveTheme);
 
   const clearCloseTimer = () => {
     if (closeTimerRef.current) {
@@ -204,8 +236,6 @@ function PublicProfileClientInner({
 
   // Track scroll position in the profile page or panel to update active tab highlight
   useEffect(() => {
-    if (screenMode !== 'preview') return;
-
     const sectionIds = [
       'section-hero',
       'section-profile',
@@ -255,18 +285,27 @@ function PublicProfileClientInner({
     };
 
     const profilePanel = document.getElementById('profile-scroll-panel');
+    const mobilePanel = document.getElementById('mobile-profile-scroll-panel');
     const handleWindowScroll = () => updateActiveFromRoot(profilePanel || document, 0);
     const handlePanelScroll = () => {
       if (!profilePanel) return;
       updateActiveFromRoot(profilePanel, profilePanel.getBoundingClientRect().top);
     };
+    const handleMobilePanelScroll = () => {
+      if (!mobilePanel) return;
+      updateActiveFromRoot(mobilePanel, mobilePanel.getBoundingClientRect().top);
+    };
 
-    window.addEventListener('scroll', handleWindowScroll, { passive: true });
-    profilePanel?.addEventListener('scroll', handlePanelScroll, { passive: true });
+    if (screenMode !== 'share') {
+      window.addEventListener('scroll', handleWindowScroll, { passive: true });
+      profilePanel?.addEventListener('scroll', handlePanelScroll, { passive: true });
+    }
+    mobilePanel?.addEventListener('scroll', handleMobilePanelScroll, { passive: true });
 
     return () => {
       window.removeEventListener('scroll', handleWindowScroll);
       profilePanel?.removeEventListener('scroll', handlePanelScroll);
+      mobilePanel?.removeEventListener('scroll', handleMobilePanelScroll);
     };
   }, [screenMode]);
 
@@ -401,15 +440,19 @@ function PublicProfileClientInner({
       return true;
     };
 
-    const desktopPanel = document.getElementById('profile-scroll-panel');
+    const targetPanel = isFromMobile
+      ? document.getElementById('mobile-profile-scroll-panel') ||
+      document.getElementById('profile-scroll-panel')
+      : document.getElementById('profile-scroll-panel') ||
+      document.getElementById('mobile-profile-scroll-panel');
 
-    if (!scrollPanelIfContainer(desktopPanel)) {
+    if (!scrollPanelIfContainer(targetPanel)) {
       if (sectionKey === 'profile' || sectionKey === 'hero') {
         if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }
       } else {
-        const searchRoot = desktopPanel || document;
+        const searchRoot = targetPanel || document;
         const targetEl =
           searchRoot.querySelector<HTMLElement>(selectors) ||
           document.querySelector<HTMLElement>(selectors);
@@ -442,9 +485,24 @@ function PublicProfileClientInner({
     }
   };
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const showToast = (msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3000);
   };
 
   const navigateScreenMode = useCallback(
@@ -467,6 +525,18 @@ function PublicProfileClientInner({
 
       if (safeMode !== 'edit') {
         setPreviewBackgroundTheme(null);
+        setConfirmDiscard(false);
+        setEditPhonePeek(null);
+      } else {
+        setAudiencePreview('owner');
+        setConfirmDiscard(false);
+        setJustSavedFeedback(false);
+        setEditPhonePeek('editor');
+      }
+      if (safeMode !== 'share') {
+        setSharePhonePeek(null);
+      } else {
+        setSharePhonePeek('editor');
       }
       setScreenMode(safeMode);
     },
@@ -496,6 +566,18 @@ function PublicProfileClientInner({
       if (screenModeRef.current === 'edit' && resolved.mode !== 'edit') {
         discardUnsavedChangesRef.current();
         setPreviewBackgroundTheme(null);
+        setConfirmDiscard(false);
+        setEditPhonePeek(null);
+      }
+      if (resolved.mode === 'edit') {
+        setEditPhonePeek((prev) => prev ?? 'editor');
+      } else {
+        setEditPhonePeek(null);
+      }
+      if (resolved.mode === 'share') {
+        setSharePhonePeek((prev) => prev ?? 'editor');
+      } else {
+        setSharePhonePeek(null);
       }
       setScreenMode(resolved.mode);
     };
@@ -582,16 +664,18 @@ function PublicProfileClientInner({
           setCurrentUser(null);
           return;
         }
-        const data = await res.json().catch(() => null);
+        const { data } = await safeParseJsonResponse(res);
         if (!active || !data) return;
         if (data.user) {
           setCurrentUser(data.user);
           if (isOwner && currentOwnerKey) {
+            const ownerUserId = initialProfile.userId || profile.userId;
+            const ownerEmail = initialProfile.email;
             const matchesOwner = Boolean(
-              (profile.userId && data.user.id === profile.userId) ||
-              (profile.email &&
+              (ownerUserId && data.user.id === ownerUserId) ||
+              (ownerEmail &&
                 data.user.email &&
-                profile.email.toLowerCase().trim() === data.user.email.toLowerCase().trim())
+                ownerEmail.toLowerCase().trim() === data.user.email.toLowerCase().trim())
             );
             if (!matchesOwner) {
               setInvalidatedOwnerKey(currentOwnerKey);
@@ -623,7 +707,29 @@ function PublicProfileClientInner({
       window.removeEventListener('pageshow', handlePageShow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isOwner, currentOwnerKey, profile.userId, profile.email]);
+  }, [isOwner, currentOwnerKey, initialProfile.userId, initialProfile.email, profile.userId]);
+
+  // Check whether an authenticated non-owner visitor is already connected to this profile
+  useEffect(() => {
+    if (effectiveIsOwner || !currentUser?.id || !profile.id) {
+      setVisitorIsConnected(false);
+      return;
+    }
+    let active = true;
+    fetch(`/api/profile/connect?profileId=${encodeURIComponent(profile.id)}`, { cache: 'no-store' })
+      .then((res) =>
+        res.ok ? safeParseJsonResponse<{ connected?: boolean }>(res).then((r) => r.data) : null
+      )
+      .then((data) => {
+        if (active && data && typeof data.connected === 'boolean') {
+          setVisitorIsConnected(data.connected);
+        }
+      })
+      .catch(() => { });
+    return () => {
+      active = false;
+    };
+  }, [effectiveIsOwner, currentUser?.id, profile.id]);
 
   const handleToggleTheme = () => {
     toggleDarkMode();
@@ -784,8 +890,7 @@ function PublicProfileClientInner({
         })
       });
 
-      const isJson = res.headers.get('content-type')?.includes('application/json');
-      const data = isJson ? await res.json().catch(() => ({})) : null;
+      const { data } = await safeParseJsonResponse(res);
 
       if (!res.ok) {
         if (res.status === 413) {
@@ -805,6 +910,7 @@ function PublicProfileClientInner({
       const updated = data?.profile || { ...profile, ...sanitizedPartial };
       setProfile(updated);
       setCurrentDraft(updated);
+      handleProfileSectionSaveSuccess(updated);
       try {
         localStorage.setItem(`avtive_profile_${updated.slug || updated.id}`, JSON.stringify(updated));
         localStorage.setItem(`avtive_profile_${updated.id}`, JSON.stringify(updated));
@@ -820,9 +926,10 @@ function PublicProfileClientInner({
     }
   };
 
-  const handleSaveContact = () => {
+  const handleSaveContact = (targetProfile?: ProfileData) => {
+    const contactProfile = targetProfile || profile;
     try {
-      downloadVCard(profile);
+      downloadVCard(contactProfile);
       showToast('Contact card downloaded!');
     } catch {
       showToast('Contact information saved!');
@@ -839,16 +946,85 @@ function PublicProfileClientInner({
     setDesktopOpen(false);
     setMobileOpen(false);
     handleCloseSidebar();
+    setAudiencePreview('owner');
+    setEditPhonePeek('editor');
     navigateScreenMode('edit');
   };
 
+  const handlePhoneEditAction = () => {
+    if (!effectiveIsOwner) return;
+    if (isEditing) {
+      setEditPhonePeek('editor');
+      if (typeof document !== 'undefined') {
+        const panelEl = document.getElementById('profile-scroll-panel');
+        panelEl?.scrollTo?.({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+    handleOpenEditMode();
+  };
+
+  const handleOpenShareFromPhone = () => {
+    if (isEditing) {
+      showToast('Click Done to finish editing before sharing.');
+      return;
+    }
+    if (isSharing) {
+      setIsQRModalOpen(true);
+      return;
+    }
+    handleOpenShareMode();
+  };
+
+  const handleSelectTeamMember = (member: any) => {
+    const slug =
+      member?.profileId === 'individual'
+        ? 'syedmesumraza'
+        : member?.profileId === 'team-member'
+          ? 'hamza-malik'
+          : member?.profileSlug || member?.profileId || member?.id;
+    if (slug) {
+      router.push(`/profile/${encodeURIComponent(slug)}`);
+    }
+  };
+
+  const handleViewCompany = (companyId?: string, isFromMobile = previewViewMode === 'mobile') => {
+    const targetCompany = companyId || profile.companyId;
+    if (targetCompany && targetCompany !== profile.slug && targetCompany !== profile.id) {
+      router.push(`/profile/${encodeURIComponent(targetCompany)}`);
+    } else if (isPreviewMode || isEditing) {
+      handleSectionSelect('companyInfo', isFromMobile);
+    }
+  };
+
   const handleCancelEdit = () => {
+    setAutosavePaused(false);
     discardUnsavedChanges();
     setPreviewBackgroundTheme(null);
+    setConfirmDiscard(false);
+    setEditPhonePeek(null);
     const baseline = savedBaseline || profile;
+    const baselineTheme =
+      baseline.theme && baseline.theme !== 'default' ? baseline.theme : 'editorial';
     setProfile(baseline);
     setCurrentDraft(baseline);
+    setActiveTheme(baselineTheme);
     navigateScreenMode('preview', baseline.slug || baseline.id || initialProfile.slug || initialProfile.id);
+  };
+
+  const hasUnsavedWork = isDirty || autosaveStatus === 'saving' || autosaveStatus === 'error';
+
+  const handleToolbarCancelClick = () => {
+    if (hasUnsavedWork && !confirmDiscard) {
+      setAutosavePaused(true);
+      setConfirmDiscard(true);
+      return;
+    }
+    handleCancelEdit();
+  };
+
+  const handleConfirmDiscard = () => {
+    handleCancelEdit();
   };
 
   const handleOpenShareMode = () => {
@@ -856,10 +1032,12 @@ function PublicProfileClientInner({
     setMobileOpen(false);
     handleCloseSidebar();
     setShareTargetProfileId(profile.id);
+    setSharePhonePeek('editor');
     navigateScreenMode('share');
   };
 
   const handleCloseShareMode = () => {
+    setSharePhonePeek(null);
     navigateScreenMode('preview');
   };
 
@@ -904,8 +1082,17 @@ function PublicProfileClientInner({
       }
 
       const freshProfile = result.profile || liveProfile;
+      const savedTheme =
+        freshProfile.theme && freshProfile.theme !== 'default'
+          ? freshProfile.theme
+          : resolvedActiveTheme;
+      setJustSavedFeedback(true);
+      setPreviewBackgroundTheme(null);
+      setConfirmDiscard(false);
+      setEditPhonePeek(null);
       setProfile(freshProfile);
       setCurrentDraft(freshProfile);
+      setActiveTheme(savedTheme);
       navigateScreenMode('preview', freshProfile.slug || freshProfile.id || initialProfile.slug || initialProfile.id);
       showToast('Profile saved successfully!');
     } catch (err: any) {
@@ -917,7 +1104,8 @@ function PublicProfileClientInner({
   const handleReturnToView = (updatedProfile?: ProfileData) => {
     const fresh = updatedProfile || profile;
     setProfile(fresh);
-    if (fresh.theme) setActiveTheme(fresh.theme);
+    if (fresh.theme && fresh.theme !== 'default') setActiveTheme(fresh.theme);
+    setEditPhonePeek(null);
     navigateScreenMode('preview', fresh.slug || fresh.id || profile.slug || profile.id);
     router.refresh();
   };
@@ -926,73 +1114,457 @@ function PublicProfileClientInner({
     const base = isEditing ? liveProfile : profile;
     return {
       ...base,
-      sectionVisibility: liveProfile.sectionVisibility || base.sectionVisibility,
-      sharingSettings: liveProfile.sharingSettings || base.sharingSettings,
-      sectionOrder: liveProfile.sectionOrder || base.sectionOrder,
-      savedBackgroundThemeIds: liveProfile.savedBackgroundThemeIds ?? base.savedBackgroundThemeIds,
-      backgroundType: previewBackgroundTheme ? 'occasion' : (liveProfile.backgroundType ?? base.backgroundType),
-      activeBackgroundThemeId: (previewBackgroundTheme ? previewBackgroundTheme.id : (liveProfile.activeBackgroundThemeId ?? base.activeBackgroundThemeId)),
-      introductionMedia: liveProfile.introductionMedia !== undefined ? liveProfile.introductionMedia : base.introductionMedia,
+      sectionVisibility: isEditing
+        ? liveProfile.sectionVisibility || base.sectionVisibility
+        : base.sectionVisibility,
+      sharingSettings: isEditing
+        ? liveProfile.sharingSettings || base.sharingSettings
+        : base.sharingSettings,
+      sectionOrder: isEditing
+        ? liveProfile.sectionOrder || base.sectionOrder
+        : base.sectionOrder,
+      savedBackgroundThemeIds: isEditing
+        ? liveProfile.savedBackgroundThemeIds ?? base.savedBackgroundThemeIds
+        : base.savedBackgroundThemeIds,
+      backgroundType: previewBackgroundTheme
+        ? 'occasion'
+        : isEditing
+          ? liveProfile.backgroundType
+          : base.backgroundType,
+      activeBackgroundThemeId: previewBackgroundTheme
+        ? previewBackgroundTheme.id
+        : isEditing
+          ? liveProfile.activeBackgroundThemeId
+          : base.activeBackgroundThemeId,
+      introductionMedia:
+        isEditing && liveProfile.introductionMedia !== undefined
+          ? liveProfile.introductionMedia
+          : base.introductionMedia,
       type: profileType,
-      theme: activeTheme
+      theme: resolvedActiveTheme
     };
-  }, [profile, isEditing, liveProfile, profileType, activeTheme, previewBackgroundTheme]);
+  }, [profile, isEditing, liveProfile, profileType, resolvedActiveTheme, previewBackgroundTheme]);
 
-  const ownerProfiles = React.useMemo(
-    () => (effectiveIsOwner ? (userProfiles && userProfiles.length > 0 ? userProfiles : [profile]) : []),
-    [effectiveIsOwner, userProfiles, profile]
-  );
+  const ownerProfiles = React.useMemo(() => {
+    if (!effectiveIsOwner) return [];
+    const baseList = userProfiles && userProfiles.length > 0 ? userProfiles : [profile];
+    const seen = new Set<string>();
+    const list = baseList.map((p) => {
+      seen.add(p.id);
+      if (p.id === profile.id) return profile;
+      return updatedProfilesById[p.id] || p;
+    });
+    if (!seen.has(profile.id)) list.unshift(profile);
+    return list;
+  }, [effectiveIsOwner, userProfiles, profile, updatedProfilesById]);
+
+  const selectedShareBaseProfile = useMemo(() => {
+    if (!effectiveIsOwner) return profile;
+    return (
+      ownerProfiles.find(
+        (p) => p.id === shareTargetProfileId || p.slug === shareTargetProfileId
+      ) || profile
+    );
+  }, [effectiveIsOwner, ownerProfiles, shareTargetProfileId, profile]);
+
+  const activeShareFields = useMemo(() => {
+    const pid = selectedShareBaseProfile.id;
+    const draft = shareDraftSelections[pid];
+    if (Array.isArray(draft)) return draft;
+    const preset = shareDraftPresets[pid];
+    const presetKey: SharePresetKey = preset && preset !== 'custom' ? preset : 'general';
+    return getPresetFieldsForProfile(selectedShareBaseProfile, presetKey);
+  }, [selectedShareBaseProfile, shareDraftSelections, shareDraftPresets]);
+
+  const sharePhoneProfile = useMemo<ProfileData>(() => {
+    if (!effectiveIsOwner) return cardProfile;
+    const sanitized = sanitizeProfileForShare(selectedShareBaseProfile, {
+      selectedFields: activeShareFields
+    });
+    return {
+      ...sanitized,
+      profileVisibility: 'public'
+    };
+  }, [effectiveIsOwner, cardProfile, selectedShareBaseProfile, activeShareFields]);
 
   const isPreviewMode = screenMode === 'preview';
-  const hasCustomBackground =
-    isPreviewMode &&
+  const effectiveAudience: ProfileAudienceMode = effectiveIsOwner ? audiencePreview : 'public';
+  const previewProfile = useMemo<ProfileData>(() => {
+    return sanitizeProfileForAudience(cardProfile, effectiveAudience);
+  }, [cardProfile, effectiveAudience]);
+  const previewCanEdit = isPreviewMode && effectiveAudience === 'owner' && effectiveIsOwner;
+  const previewIsConnected =
+    isPreviewMode && (effectiveIsOwner ? effectiveAudience === 'connection' : visitorIsConnected);
+
+  const phoneProfile = isSharing
+    ? sharePhoneProfile
+    : isEditing
+      ? cardProfile
+      : previewProfile;
+  const phoneCanEdit = isEditing ? effectiveIsOwner : isSharing ? false : previewCanEdit;
+  const phoneIsConnected = isEditing || isSharing ? false : previewIsConnected;
+  const phoneThemeKey: ProfileTheme =
+    phoneProfile.theme && phoneProfile.theme !== 'default'
+      ? phoneProfile.theme
+      : resolvedActiveTheme;
+  const phoneThemeConfig = getThemeConfig(phoneThemeKey);
+  const phoneProfileType = normalizeProfileType(phoneProfile.type || profileType);
+
+  const activeModalProfile = isSharing
+    ? sharePhoneProfile
+    : isEditing
+      ? cardProfile
+      : previewProfile;
+
+  const desktopBgSource =
+    isSharing && effectiveIsOwner
+      ? selectedShareBaseProfile
+      : isPreviewMode
+        ? previewProfile
+        : cardProfile;
+  const hasCustomBackgroundMode =
     resolveBackgroundMode({
-      ...cardProfile,
-      ...(previewBackgroundTheme
+      ...desktopBgSource,
+      ...(isEditing && previewBackgroundTheme
         ? { backgroundType: 'occasion', activeBackgroundThemeId: previewBackgroundTheme.id }
         : {}),
     }) !== 'default';
+  const phoneHasCustomBackground =
+    resolveBackgroundMode({
+      ...phoneProfile,
+      ...(isEditing && previewBackgroundTheme
+        ? { backgroundType: 'occasion', activeBackgroundThemeId: previewBackgroundTheme.id }
+        : {}),
+    }) !== 'default';
+  const isProfileSurface = !isSharing;
+  const hasCustomBackground = isProfileSurface && hasCustomBackgroundMode;
+  const showWallpaperLayer = hasCustomBackgroundMode;
+
+  const handleSelectProfileTypeNav = (type: ProfileType) => {
+    const target = ownerProfiles.find(
+      (p) => normalizeProfileType(p.type) === type && p.id !== profile.id
+    );
+    if (target) {
+      router.push(`/profile/${encodeURIComponent(target.slug || target.id)}`);
+      return;
+    }
+    setProfileType(type);
+  };
+
+  const persistentMobilePreview = (
+    <div className="w-full h-full flex-1 flex flex-col min-h-0 relative overflow-hidden">
+      {/* Original Mobile Site Header inside Phone Frame */}
+      <div className="shrink-0 z-40 w-full">
+        <HeaderNav
+          currentProfile={phoneProfile}
+          profileType={phoneProfileType}
+          onSelectProfileType={handleSelectProfileTypeNav}
+          onOpenMyCard={() => handleSelectProfileTypeNav('individual')}
+          canEdit={phoneCanEdit}
+          isEditing={false}
+          isSharing={false}
+          onOpenEdit={phoneCanEdit ? handlePhoneEditAction : undefined}
+          onOpenShare={handleOpenShareFromPhone}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          theme={phoneThemeConfig}
+          session={phoneCanEdit ? currentUser : null}
+          onLogout={phoneCanEdit ? handleLogout : undefined}
+        />
+      </div>
+
+      {/* Original Scrollable Smartphone Profile Viewport */}
+      <div
+        className={`relative flex-1 min-h-0 w-full flex flex-col overflow-hidden ${phoneHasCustomBackground ? 'bg-transparent' : phoneThemeConfig.pageBg
+          }`}
+      >
+        {phoneHasCustomBackground && (
+          <ProfileBackgroundLayer
+            profile={phoneProfile}
+            overrideOccasionThemeId={isEditing ? previewBackgroundTheme?.id : undefined}
+            contained={true}
+          />
+        )}
+        <div
+          id="mobile-profile-scroll-panel"
+          className={`relative z-10 flex-1 w-full min-h-0 overflow-y-auto overscroll-contain transition-all duration-300 smooth-scroll-container ${phoneHasCustomBackground ? 'p-2.5' : ''
+            }`}
+        >
+          <div
+            data-testid="mobile-preview-card-shell"
+            className={`w-full mx-auto transition-all duration-300 ${phoneHasCustomBackground
+              ? `rounded-2xl border shadow-lg ${phoneThemeConfig.cardBorder} ${phoneThemeConfig.cardBg} overflow-clip`
+              : phoneThemeConfig.cardBg
+              }`}
+          >
+            {effectiveIsOwner && !isSharing && phoneProfile.profileVisibility === 'private' && (
+              <div className="px-3 py-1.5 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-center text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">
+                Private profile — Visitors see your name only
+              </div>
+            )}
+            <AvtiveDigitalCard
+              profile={phoneProfile}
+              userProfiles={ownerProfiles}
+              canEdit={phoneCanEdit}
+              isEditing={false}
+              onPreviewBackgroundTheme={isEditing ? setPreviewBackgroundTheme : undefined}
+              isConnected={phoneIsConnected}
+              onDraftChange={handleDraftChange}
+              onOpenEdit={phoneCanEdit ? handlePhoneEditAction : undefined}
+              onCancelEdit={handleCancelEdit}
+              onSaveEdits={phoneCanEdit ? handleSaveEdits : undefined}
+              onSavePartial={phoneCanEdit ? handleSavePartial : undefined}
+              onSaveContact={() => handleSaveContact(phoneProfile)}
+              onOpenShare={handleOpenShareFromPhone}
+              onOpenConnect={() => setIsConnectModalOpen(true)}
+              onOpenQRModal={() => setIsQRModalOpen(true)}
+              onOpenResumeModal={() => setIsResumeModalOpen(true)}
+              onSelectProject={(project) => setSelectedProject(project)}
+              onSelectTeamMember={handleSelectTeamMember}
+              onViewCompany={(cid) => handleViewCompany(cid, true)}
+              isDark={isDark}
+              viewMode="mobile"
+              activeSection={activeTabSection}
+              onSelectSection={(sec) => handleSectionSelect(sec, true)}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const previewDesktopContent = (
+    <div className="relative flex-1 min-h-0 w-full flex flex-col overflow-hidden">
+      {/* Section Navigation Drawer on Desktop (>= lg) */}
+      <AnimatePresence>
+        {desktopOpen && (
+          <div className="hidden lg:block">
+            <motion.div
+              key="desktop-sidebar-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              onClick={handleCloseDesktop}
+              className="fixed inset-0 bg-black/40 z-50 cursor-pointer"
+            />
+            <motion.div
+              key="desktop-sidebar-drawer"
+              initial={{ y: '100%', opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: '100%', opacity: 0 }}
+              transition={{ type: 'spring', damping: 28, stiffness: 260 }}
+              onMouseEnter={handlePanelMouseEnter}
+              onMouseLeave={handlePanelMouseLeave}
+              className="fixed inset-x-0 bottom-0 z-50 w-full max-w-md mx-auto max-h-[82dvh] rounded-t-3xl shadow-2xl overflow-hidden"
+            >
+              <DesktopProfileSidebar
+                onClose={handleCloseDesktop}
+                onSelectSection={handleDesktopSectionSelect}
+                isPublicView={true}
+              />
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Section Navigation Drawer on Mobile (< lg) */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="lg:hidden">
+            <motion.div
+              key="mobile-viewport-sidebar-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              onClick={handleCloseMobile}
+              className="fixed inset-0 bg-black/40 z-50 cursor-pointer"
+            />
+            <motion.div
+              key="mobile-viewport-sidebar-drawer"
+              initial={{ y: '100%', opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: '100%', opacity: 0 }}
+              transition={{ type: 'spring', damping: 28, stiffness: 260 }}
+              className="fixed inset-x-0 bottom-0 z-50 w-full max-w-md mx-auto max-h-[82dvh] rounded-t-3xl shadow-2xl overflow-hidden"
+            >
+              <DesktopProfileSidebar
+                onClose={handleCloseMobile}
+                onSelectSection={handleMobileSectionSelect}
+                isPublicView={true}
+              />
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Scrollable Desktop / Main Preview Content */}
+      <main
+        id="profile-scroll-panel"
+        onClick={() => {
+          if (desktopOpen) handleCloseDesktop();
+          if (mobileOpen) handleCloseMobile();
+          if (isSidebarOpen) handleCloseSidebar();
+        }}
+        className={`w-full flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y transition-all duration-300 ${previewViewMode === 'mobile'
+          ? 'px-3 sm:px-6 py-4 sm:py-8'
+          : hasCustomBackground
+            ? 'px-2.5 sm:px-6 lg:px-8 py-3 sm:py-6'
+            : 'px-0 sm:px-6 lg:px-8 py-0 sm:py-6'
+          }`}
+      >
+        <div
+          data-testid="profile-card-shell"
+          data-view-mode={previewViewMode}
+          data-editing={isEditing ? 'true' : 'false'}
+          className={`@container w-full mx-auto transition-all duration-300 ${previewViewMode === 'mobile'
+            ? 'max-w-[390px] rounded-2xl border shadow-xl'
+            : `max-w-3xl ${hasCustomBackground
+              ? 'rounded-2xl sm:rounded-3xl border shadow-xl'
+              : 'rounded-none sm:rounded-3xl border-0 sm:border shadow-none sm:shadow-xl'
+            }`
+            } ${activeThemeConfig.cardBorder} ${activeThemeConfig.cardBg} overflow-clip relative`}
+        >
+          {effectiveIsOwner && (isEditing ? cardProfile : previewProfile).profileVisibility === 'private' && (
+            <div className="px-4 py-2 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-center text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+              Private profile — Visitors see your name only
+            </div>
+          )}
+          <AvtiveDigitalCard
+            profile={isEditing ? cardProfile : previewProfile}
+            userProfiles={ownerProfiles}
+            canEdit={isEditing ? effectiveIsOwner : previewCanEdit}
+            isEditing={isEditing}
+            onPreviewBackgroundTheme={(isEditing || previewCanEdit) ? setPreviewBackgroundTheme : undefined}
+            onShowToast={showToast}
+            isConnected={isEditing ? false : previewIsConnected}
+            onDraftChange={handleDraftChange}
+            onOpenEdit={(isEditing || previewCanEdit) ? handleOpenEditMode : undefined}
+            onCancelEdit={handleCancelEdit}
+            onSaveEdits={effectiveIsOwner ? handleSaveEdits : undefined}
+            onSavePartial={effectiveIsOwner ? handleSavePartial : undefined}
+            onSaveContact={() => handleSaveContact(isEditing ? cardProfile : previewProfile)}
+            onOpenShare={handleOpenShareMode}
+            onOpenConnect={() => setIsConnectModalOpen(true)}
+            onOpenQRModal={() => setIsQRModalOpen(true)}
+            onOpenResumeModal={() => setIsResumeModalOpen(true)}
+            onSelectProject={(project) => setSelectedProject(project)}
+            onSelectTeamMember={handleSelectTeamMember}
+            onViewCompany={(cid) => handleViewCompany(cid, previewViewMode === 'mobile')}
+            isDark={isDark}
+            viewMode={previewViewMode === 'mobile' ? 'mobile' : 'standard'}
+            activeSection={activeTabSection}
+            onSelectSection={(sec) => handleSectionSelect(sec, false)}
+            onToggleSections={handleTriggerClick}
+            onSectionsMouseEnter={handleTriggerMouseEnter}
+            onSectionsMouseLeave={handleTriggerMouseLeave}
+            isSidebarOpen={isSidebarOpen}
+            onToggleMobileSections={handleToggleMobile}
+            isMobileSectionsOpen={mobileOpen}
+            onToggleDesktopSections={handleToggleDesktop}
+            isDesktopSectionsOpen={desktopOpen}
+          />
+        </div>
+      </main>
+    </div>
+  );
+
+  const shareDesktopContent = (
+    <div
+      id="share-scroll-panel"
+      className={`w-full flex-1 min-h-0 flex flex-col transition-all duration-300 ${previewViewMode === 'mobile'
+        ? 'overflow-y-auto overscroll-contain touch-pan-y px-3 sm:px-6 py-4 sm:py-8'
+        : 'overflow-hidden'
+        }`}
+    >
+      <div
+        data-testid="share-card-shell"
+        data-view-mode={previewViewMode}
+        className={`@container w-full mx-auto transition-all duration-300 ${previewViewMode === 'mobile'
+          ? `max-w-[390px] rounded-2xl border shadow-xl ${activeThemeConfig.cardBorder} bg-zinc-50 dark:bg-black overflow-clip relative`
+          : 'flex-1 min-h-0 flex flex-col overflow-hidden'
+          }`}
+      >
+        {effectiveIsOwner ? (
+          <UnifiedShareWorkspace
+            isOpen={true}
+            onClose={handleCloseShareMode}
+            viewMode={previewViewMode}
+            profile={profile}
+            userProfiles={ownerProfiles}
+            selectedProfileId={shareTargetProfileId}
+            onSelectProfileId={setShareTargetProfileId}
+            draftSelectionsByProfile={shareDraftSelections}
+            onUpdateDraftSelection={(pid, fields) =>
+              setShareDraftSelections((prev) => ({ ...prev, [pid]: fields }))
+            }
+            draftPresetByProfile={shareDraftPresets}
+            onUpdateDraftPreset={(pid, preset) =>
+              setShareDraftPresets((prev) => ({ ...prev, [pid]: preset }))
+            }
+            isDark={isDark}
+            onAuthRequired={() => setCurrentUser(null)}
+            onSwitchToPublicShare={() => {
+              if (currentOwnerKey) setInvalidatedOwnerKey(currentOwnerKey);
+              setCurrentUser(null);
+            }}
+            onCopySuccess={() => showToast('Secure link copied!')}
+            onUpdateProfile={(updated) => {
+              setUpdatedProfilesById((prev) => ({ ...prev, [updated.id]: updated }));
+              if (updated.id === profile.id) {
+                setProfile(updated);
+                setCurrentDraft(updated);
+                updateProfilePartial(updated);
+              }
+            }}
+          />
+        ) : (
+          <VisitorPublicShareView
+            profile={profile}
+            onClose={handleCloseShareMode}
+            viewMode={previewViewMode}
+            onCopySuccess={() => showToast('Public profile link copied!')}
+          />
+        )}
+      </div>
+    </div>
+  );
+
+  const activeDesktopContent = isSharing
+    ? shareDesktopContent
+    : previewDesktopContent;
 
   return (
     <div
-      data-theme={activeTheme}
-      className={
-        isPreviewMode
-          ? `min-h-[100dvh] w-full flex flex-col relative overflow-x-clip ${hasCustomBackground ? 'bg-transparent' : activeThemeConfig.pageBg
-          } ${activeThemeConfig.textPrimary} transition-colors duration-300 font-sans`
-          : `h-[100dvh] max-h-[100dvh] w-full flex flex-col overflow-hidden ${activeThemeConfig.pageBg} ${activeThemeConfig.textPrimary} transition-colors duration-300 font-sans relative`
-      }
+      data-theme={resolvedActiveTheme}
+      className={`h-[100dvh] max-h-[100dvh] w-full flex flex-col overflow-hidden ${showWallpaperLayer ? 'bg-transparent' : activeThemeConfig.pageBg
+        } ${activeThemeConfig.textPrimary} transition-colors duration-300 font-sans relative`}
     >
-      {/* Decorative Background Wallpaper Layer (sits behind the profile card, never merges with profile theme) */}
-      {isPreviewMode && (
+      {/* Decorative Background Wallpaper Layer (persistent behind desktop workspace in Preview, Edit & Share) */}
+      {showWallpaperLayer && (
         <ProfileBackgroundLayer
-          profile={cardProfile}
-          overrideOccasionThemeId={previewBackgroundTheme?.id}
+          profile={desktopBgSource}
+          overrideOccasionThemeId={isEditing ? previewBackgroundTheme?.id : undefined}
           contained={true}
         />
       )}
 
       {/* Toast Notification Banner */}
       {toastMessage && (
-        <div className="fixed top-4 right-4 z-[60] px-4 py-2 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold shadow-xl border border-white/10 dark:border-black/10 animate-in fade-in slide-in-from-top-2">
+        <div className="fixed top-4 right-4 z-[60] pointer-events-none px-4 py-2 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold shadow-xl border border-white/10 dark:border-black/10 animate-in fade-in slide-in-from-top-2">
           {toastMessage}
         </div>
       )}
 
-      <div
-        className={
-          isPreviewMode
-            ? 'relative z-10 w-full flex-1 flex flex-col'
-            : 'flex-1 flex flex-col min-h-0 overflow-hidden relative w-full'
-        }
-      >
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative z-10 w-full">
         {/* Top Platform Header */}
-        <div className={isPreviewMode ? 'sticky top-0 z-40 w-full' : 'shrink-0 z-40 w-full'}>
+        <div className="shrink-0 z-40 w-full">
           <HeaderNav
-            currentProfile={{ ...profile, theme: activeTheme }}
+            currentProfile={{ ...desktopBgSource, theme: resolvedActiveTheme }}
             profileType={profileType}
-            onSelectProfileType={(type) => setProfileType(type)}
-            onOpenMyCard={() => setProfileType('individual')}
+            onSelectProfileType={handleSelectProfileTypeNav}
+            onOpenMyCard={() => handleSelectProfileTypeNav('individual')}
             canEdit={effectiveIsOwner}
             isEditing={isEditing}
             isSharing={isSharing}
@@ -1005,7 +1577,11 @@ function PublicProfileClientInner({
             isDark={isDark}
             onToggleTheme={handleToggleTheme}
             viewMode={previewViewMode}
-            onToggleViewMode={setPreviewViewMode}
+            onToggleViewMode={(mode) => {
+              setPreviewViewMode(mode);
+              if (isEditing) setEditPhonePeek('editor');
+              if (isSharing) setSharePhonePeek('editor');
+            }}
             session={currentUser}
             onLogout={handleLogout}
             theme={activeThemeConfig}
@@ -1015,213 +1591,165 @@ function PublicProfileClientInner({
           />
         </div>
 
-        {/* Central In-Page Mode Area: Edit | Share | Preview */}
-        {screenMode === 'edit' && effectiveIsOwner && (
-          <ProfileEditorView
-            profile={cardProfile}
-            theme={activeThemeConfig}
-            isUploadingAvatar={isUploadingAvatar}
-            isUploadingCover={isUploadingCover}
-            onCancelClose={handleCancelEdit}
-            onDoneClose={(savedProfile) => {
-              setProfile(savedProfile);
-              setCurrentDraft(savedProfile);
-              navigateScreenMode(
-                'preview',
-                savedProfile.slug || savedProfile.id || initialProfile.slug || initialProfile.id
-              );
-              showToast('Profile saved successfully!');
-            }}
-            onSavePartial={handleSavePartial}
-            onPreviewBackgroundTheme={setPreviewBackgroundTheme}
-            onShowToast={showToast}
-          />
-        )}
+        {/* Compact Inline Editing Action Bar (keeps exact profile layout & dimensions below unchanged) */}
+        {effectiveIsOwner && isEditing && (
+          <div
+            data-testid="inline-edit-toolbar"
+            aria-label="Edit Profile Controls"
+            className={`w-full border-b ${activeThemeConfig.divider} ${activeThemeConfig.headerBg} backdrop-blur-md shrink-0 z-30`}
+          >
+            <div className="max-w-6xl mx-auto px-2 sm:px-4 lg:px-6 py-1.5 space-y-1.5">
+              <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleToolbarCancelClick}
+                  disabled={isSaving}
+                  className={`min-h-[34px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold ${activeThemeConfig.textSecondary} hover:opacity-90 border ${activeThemeConfig.cardBorder} ${activeThemeConfig.cardBg} transition-colors cursor-pointer disabled:opacity-50`}
+                >
+                  Cancel
+                </button>
 
-        {screenMode === 'share' && (
-          effectiveIsOwner ? (
-            <UnifiedShareWorkspace
-              isOpen={true}
-              onClose={handleCloseShareMode}
-              profile={profile}
-              userProfiles={ownerProfiles}
-              selectedProfileId={shareTargetProfileId}
-              onSelectProfileId={setShareTargetProfileId}
-              draftSelectionsByProfile={shareDraftSelections}
-              onUpdateDraftSelection={(pid, fields) =>
-                setShareDraftSelections((prev) => ({ ...prev, [pid]: fields }))
-              }
-              draftPresetByProfile={shareDraftPresets}
-              onUpdateDraftPreset={(pid, preset) =>
-                setShareDraftPresets((prev) => ({ ...prev, [pid]: preset }))
-              }
-              isDark={isDark}
-              onAuthRequired={() => setCurrentUser(null)}
-              onSwitchToPublicShare={() => {
-                if (currentOwnerKey) setInvalidatedOwnerKey(currentOwnerKey);
-                setCurrentUser(null);
-              }}
-              onCopySuccess={() => showToast('Secure link copied!')}
-              onUpdateProfile={(updated) => {
-                if (updated.id === profile.id) {
-                  setProfile(updated);
-                  setCurrentDraft(updated);
-                  updateProfilePartial(updated);
-                }
-              }}
-            />
-          ) : (
-            <VisitorPublicShareView
-              profile={profile}
-              onClose={handleCloseShareMode}
-              onCopySuccess={() => showToast('Public profile link copied!')}
-            />
-          )
-        )}
-
-        {isPreviewMode && (
-          <>
-            {/* Section Navigation Drawer on Desktop (>= lg) */}
-            <AnimatePresence>
-              {desktopOpen && (
-                <div className="hidden lg:block">
-                  <motion.div
-                    key="desktop-sidebar-backdrop"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.15 }}
-                    onClick={handleCloseDesktop}
-                    className="fixed inset-0 bg-black/40 z-50 cursor-pointer"
-                  />
-                  <motion.div
-                    key="desktop-sidebar-drawer"
-                    initial={{ y: '100%', opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: '100%', opacity: 0 }}
-                    transition={{ type: 'spring', damping: 28, stiffness: 260 }}
-                    onMouseEnter={handlePanelMouseEnter}
-                    onMouseLeave={handlePanelMouseLeave}
-                    className="fixed inset-x-0 bottom-0 z-50 w-full max-w-md mx-auto max-h-[82dvh] rounded-t-3xl shadow-2xl overflow-hidden"
-                  >
-                    <DesktopProfileSidebar
-                      onClose={handleCloseDesktop}
-                      onSelectSection={handleDesktopSectionSelect}
-                      isPublicView={true}
-                    />
-                  </motion.div>
+                <div className="flex items-center justify-center gap-2 min-w-0">
+                  <span className={`text-[10px] sm:text-[11px] font-bold tracking-[0.16em] uppercase ${activeThemeConfig.textPrimary}`}>
+                    EDITING
+                  </span>
+                  <span className={`text-[10px] font-medium ${activeThemeConfig.textMuted} truncate`}>
+                    {justSavedFeedback
+                      ? 'Saved'
+                      : isSaving || autosaveStatus === 'saving'
+                        ? 'Saving...'
+                        : hasUnsavedWork
+                          ? 'Unsaved changes'
+                          : 'All changes saved'}
+                  </span>
                 </div>
-              )}
-            </AnimatePresence>
 
-            {/* Section Navigation Drawer on Mobile (< lg) */}
-            <AnimatePresence>
-              {mobileOpen && (
-                <div className="lg:hidden">
-                  <motion.div
-                    key="mobile-viewport-sidebar-backdrop"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.15 }}
-                    onClick={handleCloseMobile}
-                    className="fixed inset-0 bg-black/40 z-50 cursor-pointer"
-                  />
-                  <motion.div
-                    key="mobile-viewport-sidebar-drawer"
-                    initial={{ y: '100%', opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: '100%', opacity: 0 }}
-                    transition={{ type: 'spring', damping: 28, stiffness: 260 }}
-                    className="fixed inset-x-0 bottom-0 z-50 w-full max-w-md mx-auto max-h-[82dvh] rounded-t-3xl shadow-2xl overflow-hidden"
+                <div className="flex items-center justify-end gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setEditPhonePeek((prev) => (prev === 'preview' ? 'editor' : 'preview'))}
+                    aria-label={editPhonePeek === 'preview' ? 'Back to Editing' : 'View Mobile Preview'}
+                    title={editPhonePeek === 'preview' ? 'Back to Editing' : 'Preview Mobile Phone'}
+                    data-testid="edit-mobile-preview-toggle"
+                    className={`xl:hidden min-h-[34px] px-2 sm:px-2.5 rounded-xl border ${activeThemeConfig.cardBorder} ${activeThemeConfig.cardBg} ${activeThemeConfig.textPrimary} text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 shrink-0`}
                   >
-                    <DesktopProfileSidebar
-                      onClose={handleCloseMobile}
-                      onSelectSection={handleMobileSectionSelect}
-                      isPublicView={true}
-                    />
-                  </motion.div>
+                    <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">{editPhonePeek === 'preview' ? 'Edit' : 'Preview'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveAndExit}
+                    disabled={isSaving}
+                    className={`min-h-[34px] px-3 sm:px-4 rounded-xl ${activeThemeConfig.btnPrimary} text-xs font-bold hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shrink-0`}
+                  >
+                    {isSaving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : justSavedFeedback ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : null}
+                    <span>{isSaving ? 'Saving...' : justSavedFeedback ? 'Saved' : 'Done'}</span>
+                  </button>
                 </div>
-              )}
-            </AnimatePresence>
-
-            {/* Centered Profile Card Layer over Outer Decorative Background Wallpaper */}
-            <main
-              id="profile-scroll-panel"
-              onClick={() => {
-                if (desktopOpen) handleCloseDesktop();
-                if (mobileOpen) handleCloseMobile();
-                if (isSidebarOpen) handleCloseSidebar();
-              }}
-              className={`w-full flex-1 touch-pan-y transition-all duration-300 ${previewViewMode === 'mobile'
-                ? 'px-3 sm:px-6 py-4 sm:py-8'
-                : hasCustomBackground
-                  ? 'px-2.5 sm:px-6 lg:px-8 py-3 sm:py-6'
-                  : 'px-0 sm:px-6 lg:px-8 py-0 sm:py-6'
-                }`}
-            >
-              <div
-                data-testid="profile-card-shell"
-                data-view-mode={previewViewMode}
-                className={`@container w-full mx-auto transition-all duration-300 ${
-                  previewViewMode === 'mobile'
-                    ? 'max-w-[390px] rounded-2xl border shadow-xl'
-                    : `max-w-3xl ${
-                        hasCustomBackground
-                          ? 'rounded-2xl sm:rounded-3xl border shadow-xl'
-                          : 'rounded-none sm:rounded-3xl border-0 sm:border shadow-none sm:shadow-xl'
-                      }`
-                } ${activeThemeConfig.cardBorder} ${activeThemeConfig.cardBg} overflow-clip relative`}
-              >
-                {effectiveIsOwner && cardProfile.profileVisibility === 'private' && (
-                  <div className="px-4 py-2 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-center text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
-                    Private profile — Visitors see your name only
-                  </div>
-                )}
-                <AvtiveDigitalCard
-                  profile={cardProfile}
-                  userProfiles={ownerProfiles}
-                  canEdit={effectiveIsOwner}
-                  isEditing={false}
-                  onPreviewBackgroundTheme={setPreviewBackgroundTheme}
-                  isConnected={false}
-                  onDraftChange={handleDraftChange}
-                  onOpenEdit={handleOpenEditMode}
-                  onCancelEdit={handleCancelEdit}
-                  onSaveEdits={handleSaveEdits}
-                  onSavePartial={handleSavePartial}
-                  onSaveContact={handleSaveContact}
-                  onOpenShare={handleOpenShareMode}
-                  onOpenConnect={() => setIsConnectModalOpen(true)}
-                  onOpenQRModal={() => setIsQRModalOpen(true)}
-                  onOpenResumeModal={() => setIsResumeModalOpen(true)}
-                  onSelectProject={(project) => setSelectedProject(project)}
-                  onSelectTeamMember={(member) => {
-                    const slug = member.profileId === 'individual' ? 'syedmesumraza' : member.profileId === 'team-member' ? 'hamza-malik' : member.id;
-                    router.push(`/profile/${slug}`);
-                  }}
-                  onViewCompany={() => {
-                    if (profile.companyId) {
-                      router.push(`/profile/${profile.companyId}`);
-                    }
-                  }}
-                  isDark={isDark}
-                  viewMode={previewViewMode === 'mobile' ? 'mobile' : 'standard'}
-                  activeSection={activeTabSection}
-                  onSelectSection={(sec) => handleSectionSelect(sec, false)}
-                  onToggleSections={handleTriggerClick}
-                  onSectionsMouseEnter={handleTriggerMouseEnter}
-                  onSectionsMouseLeave={handleTriggerMouseLeave}
-                  isSidebarOpen={isSidebarOpen}
-                  onToggleMobileSections={handleToggleMobile}
-                  isMobileSectionsOpen={mobileOpen}
-                  onToggleDesktopSections={handleToggleDesktop}
-                  isDesktopSectionsOpen={desktopOpen}
-                />
               </div>
-            </main>
-          </>
+
+              {confirmDiscard && (
+                <div className={`px-3 py-2 rounded-xl border ${activeThemeConfig.cardBorder} ${activeThemeConfig.subCardBg} flex flex-wrap items-center justify-between gap-2 text-xs`}>
+                  <span className={`font-medium ${activeThemeConfig.textPrimary}`}>
+                    Discard unsaved changes? Previously saved changes stay intact.
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDiscard(false)}
+                      className={`px-2.5 py-1 rounded-lg border ${activeThemeConfig.cardBorder} ${activeThemeConfig.cardBg} ${activeThemeConfig.textPrimary} font-semibold cursor-pointer`}
+                    >
+                      Keep editing
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmDiscard}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer"
+                    >
+                      Discard
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         )}
+
+        {/* Owner-Only Audience Preview Controls (My Profile | Public | Connection) */}
+        {effectiveIsOwner && isPreviewMode && (
+          <div className={`w-full border-b ${activeThemeConfig.divider} ${activeThemeConfig.headerBg} backdrop-blur-md shrink-0 z-30`}>
+            <div className="max-w-6xl mx-auto px-2 sm:px-4 lg:px-6 py-1.5 flex items-center justify-between gap-2">
+              <span className={`text-[11px] font-medium ${activeThemeConfig.textMuted} hidden sm:inline`}>
+                Previewing audience
+              </span>
+              <div
+                role="group"
+                aria-label="Audience preview"
+                data-testid="audience-preview-switcher"
+                className={`inline-flex items-center p-0.5 rounded-xl border ${activeThemeConfig.cardBorder} ${activeThemeConfig.cardBg} shadow-2xs mx-auto sm:mx-0`}
+              >
+                {([
+                  { key: 'owner', label: 'My Profile' },
+                  { key: 'public', label: 'Public' },
+                  { key: 'connection', label: 'Connection' },
+                ] as const).map(({ key, label }) => {
+                  const isActiveAudience = audiencePreview === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setAudiencePreview(key)}
+                      aria-pressed={isActiveAudience}
+                      data-testid={`audience-option-${key}`}
+                      className={`min-h-[30px] px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${isActiveAudience
+                        ? `${activeThemeConfig.btnPrimary} shadow-2xs`
+                        : `${activeThemeConfig.textSecondary} hover:opacity-85`
+                        }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Persistent Dual-Screen Profile Workspace across Preview | Edit | Share */}
+        <DualScreenWorkspace
+          fillContainer={true}
+          showWindowHeader={false}
+          currentUrlPath={`/profile/${desktopBgSource.slug || desktopBgSource.id}`}
+          stageBackgroundStyle={hasCustomBackgroundMode ? { backgroundColor: 'transparent' } : undefined}
+          desktopSurfaceTransparent={previewViewMode === 'mobile' || (isProfileSurface && hasCustomBackgroundMode)}
+          backToWorkspaceLabel={
+            isEditing ? 'Back to Editor' : isSharing ? 'Back to Share' : 'Back to Desktop'
+          }
+          mobileActiveView={
+            isEditing
+              ? (editPhonePeek ?? 'editor')
+              : isSharing
+                ? (sharePhonePeek ?? 'editor')
+                : previewViewMode === 'mobile'
+                  ? 'preview'
+                  : 'editor'
+          }
+          onMobileActiveViewChange={(view) => {
+            if (isEditing) {
+              setEditPhonePeek(view);
+            } else if (isSharing) {
+              setSharePhonePeek(view);
+            } else {
+              setPreviewViewMode(view === 'preview' ? 'mobile' : 'desktop');
+            }
+          }}
+          desktopContent={activeDesktopContent}
+          mobileContent={persistentMobilePreview}
+        />
       </div>
 
       {/* Connect / Exchange Contact Modal */}
@@ -1229,7 +1757,7 @@ function PublicProfileClientInner({
         <ExchangeContactModal
           isOpen={isConnectModalOpen}
           onClose={() => setIsConnectModalOpen(false)}
-          profile={profile}
+          profile={activeModalProfile}
           session={currentUser}
           onSuccess={() => showToast('Connected successfully!')}
         />
@@ -1240,7 +1768,7 @@ function PublicProfileClientInner({
         <QRFullscreenModal
           isOpen={isQRModalOpen}
           onClose={() => setIsQRModalOpen(false)}
-          profile={profile}
+          profile={activeModalProfile}
         />
       )}
 
@@ -1249,7 +1777,7 @@ function PublicProfileClientInner({
         <ResumeViewerModal
           isOpen={isResumeModalOpen}
           onClose={() => setIsResumeModalOpen(false)}
-          profile={profile}
+          profile={activeModalProfile}
         />
       )}
 
@@ -1259,7 +1787,7 @@ function PublicProfileClientInner({
           isOpen={Boolean(selectedProject)}
           onClose={() => setSelectedProject(null)}
           project={selectedProject}
-          profile={profile}
+          profile={activeModalProfile}
         />
       )}
     </div>

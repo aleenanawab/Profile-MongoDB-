@@ -177,7 +177,7 @@ export function InPersonShareView({
   return (
     <div className="flex flex-col">
       {/* Header */}
-      <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-3 shrink-0">
+      <div className="px-3.5 @md:px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-3 shrink-0">
         <button
           type="button"
           onClick={onBack}
@@ -187,7 +187,7 @@ export function InPersonShareView({
           <ChevronLeft className="w-4 h-4" />
         </button>
         <div className="min-w-0">
-          <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+          <h3 className="text-sm @md:text-base font-bold text-slate-900 dark:text-white truncate">
             Share in person
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -197,7 +197,7 @@ export function InPersonShareView({
       </div>
 
       {/* Sub-Tabs: Tap Phones / Show QR / Nearby */}
-      <div className="px-4 sm:px-5 pt-3.5 shrink-0">
+      <div className="px-3.5 @md:px-5 pt-3.5 shrink-0">
         <div className="grid grid-cols-3 p-1 rounded-2xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 gap-1">
           {[
             { id: 'nfc' as const, label: 'Tap phones', icon: Smartphone },
@@ -211,7 +211,7 @@ export function InPersonShareView({
                 key={tab.id}
                 type="button"
                 onClick={() => setSubTab(tab.id)}
-                className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${active
+                className={`py-2 px-1.5 @md:px-2 rounded-xl text-[11px] @md:text-xs font-semibold flex items-center justify-center gap-1 @md:gap-1.5 transition-all cursor-pointer ${active
                   ? 'bg-white dark:bg-[#182032] text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
@@ -225,7 +225,7 @@ export function InPersonShareView({
       </div>
 
       {/* Body */}
-      <div className="px-4 sm:px-5 py-4 space-y-4">
+      <div className="px-3.5 @md:px-5 py-4 space-y-4">
         {/* Tap Phones (Real Web NFC) */}
         {subTab === 'nfc' && (
           <div className="p-5 rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.03] text-center space-y-4 shadow-2xs">

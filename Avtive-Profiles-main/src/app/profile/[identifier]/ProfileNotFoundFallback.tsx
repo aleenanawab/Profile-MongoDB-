@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, UserX, Loader2, LayoutDashboard } from 'lucide-react';
 import { ProfileData, UserSession } from '@/types/profile';
 import { PublicProfileClient } from './PublicProfileClient';
+import { safeParseJsonResponse } from '@/lib/utils';
 
 interface ProfileNotFoundFallbackProps {
   identifier: string;
@@ -61,8 +62,8 @@ export function ProfileNotFoundFallback({ identifier, session, initialIsEditing 
           try {
             const res = await fetch('/api/profile/list');
             if (res.ok) {
-              const data = await res.json();
-              if (data.profiles && Array.isArray(data.profiles)) {
+              const { data } = await safeParseJsonResponse(res);
+              if (data?.profiles && Array.isArray(data.profiles)) {
                 const matched = data.profiles.find((p: any) => 
                   p.slug === identifier || 
                   p.id === identifier ||

@@ -33,6 +33,7 @@ import {
 import { ProfileData, SharingSettings } from '@/types/profile';
 import { GithubIcon, LinkedInIcon, TwitterXIcon } from '@/components/ui/BrandIcons';
 import { ALL_PROFILE_SECTIONS } from '@/components/profile-sections/DynamicSectionGroups';
+import { safeParseJsonResponse } from '@/lib/utils';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
 
 interface ShareFlowClientProps {
@@ -53,9 +54,9 @@ export function ShareFlowClient({ initialProfile }: ShareFlowClientProps) {
   // Fetch all user profiles for Step 1
   useEffect(() => {
     fetch('/api/profile/list')
-      .then((res) => res.json())
+      .then((res) => (res.ok ? safeParseJsonResponse<{ profiles?: ProfileData[] }>(res).then((r) => r.data) : null))
       .then((data) => {
-        if (data.profiles && data.profiles.length > 0) {
+        if (data?.profiles && data.profiles.length > 0) {
           setRoles(data.profiles);
           const found = data.profiles.find((p: ProfileData) => p.id === initialProfile.id || p.slug === initialProfile.slug);
           if (found) setSelectedProfile(found);

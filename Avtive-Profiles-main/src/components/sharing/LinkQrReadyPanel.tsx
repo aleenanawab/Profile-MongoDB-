@@ -215,8 +215,8 @@ export function LinkQrReadyPanel({
   return (
     <div className="flex flex-col">
       {/* Header */}
-      <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="px-3.5 @md:px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onBack}
@@ -226,7 +226,7 @@ export function LinkQrReadyPanel({
             <ChevronLeft className="w-4 h-4" />
           </button>
           <div className="min-w-0">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+            <h3 className="text-sm @md:text-base font-bold text-slate-900 dark:text-white truncate">
               Your link is ready
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -247,7 +247,7 @@ export function LinkQrReadyPanel({
       </div>
 
       {/* Body */}
-      <div className="px-4 sm:px-5 py-4 space-y-4">
+      <div className="px-3.5 @md:px-5 py-4 space-y-4">
         {actionStatus && (
           <div
             className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold border ${actionStatus.type === 'success'
@@ -260,7 +260,7 @@ export function LinkQrReadyPanel({
         )}
 
         {/* QR Code Display Box (SH4) */}
-        <div className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.03] flex flex-col items-center space-y-3.5 shadow-2xs">
+        <div className="p-3.5 @md:p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.03] flex flex-col items-center space-y-3.5 shadow-2xs">
           <div
             className={`p-3 rounded-2xl bg-white shadow-sm border-2 transition-all ${qrStyle === 'framed' ? 'border-black ring-4 ring-zinc-900/10' : 'border-zinc-200'
               }`}

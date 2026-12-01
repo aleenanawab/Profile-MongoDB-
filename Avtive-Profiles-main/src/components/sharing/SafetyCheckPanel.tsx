@@ -55,7 +55,7 @@ export function SafetyCheckPanel({
       id="safety-check-inline-panel"
       aria-live="polite"
       aria-labelledby="safety-check-title"
-      className="rounded-2xl border-2 border-zinc-900 dark:border-white bg-white dark:bg-[#111111] p-4 sm:p-5 space-y-4 shadow-sm animate-in fade-in duration-150"
+      className="rounded-2xl border-2 border-zinc-900 dark:border-white bg-white dark:bg-[#111111] p-3.5 @md:p-5 space-y-4 shadow-sm animate-in fade-in duration-150"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
@@ -68,7 +68,7 @@ export function SafetyCheckPanel({
             </div>
             <h3
               id="safety-check-title"
-              className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white leading-snug"
+              className="text-sm @md:text-base font-bold text-zinc-950 dark:text-white leading-snug"
             >
               {isNeverShare
                 ? `${target.label} is set to Never Share`

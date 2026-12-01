@@ -6,8 +6,11 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { name, email, password, confirmPassword } = body;
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Invalid request payload.' }, { status: 400 });
+    }
+    const { name, email, password, confirmPassword } = body as Record<string, unknown>;
 
     // 1. Validation
     if (!name || typeof name !== 'string' || name.trim().length < 2) {

@@ -228,7 +228,7 @@ export function ShareTemplatesTab({
   };
 
   return (
-    <div className="px-4 sm:px-5 py-4 space-y-4">
+    <div className="px-3.5 @md:px-5 py-4 space-y-4">
 
       {errorMsg && (
         <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-semibold">

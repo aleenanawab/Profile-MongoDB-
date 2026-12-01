@@ -3,21 +3,21 @@
 import React from 'react';
 import Link from 'next/link';
 import { Reorder, useDragControls } from 'framer-motion';
-import { 
-  User, 
-  FileText, 
-  Code, 
-  FolderGit2, 
-  GraduationCap, 
-  Phone, 
-  Link2, 
-  Briefcase, 
-  Sparkles, 
+import {
+  User,
+  FileText,
+  Code,
+  FolderGit2,
+  GraduationCap,
+  Phone,
+  Link2,
+  Briefcase,
+  Sparkles,
   Eye,
-  EyeOff, 
-  UserCheck, 
-  Archive, 
-  ShieldCheck, 
+  EyeOff,
+  UserCheck,
+  Archive,
+  ShieldCheck,
   Settings,
   ExternalLink,
   Save,
@@ -133,13 +133,12 @@ function DesktopSidebarReorderItem({
       value={sec}
       dragListener={false}
       dragControls={dragControls}
-      className={`w-full flex items-center justify-between px-2.5 py-1.5 min-h-[38px] h-[38px] rounded-xl text-xs font-semibold transition-all relative select-none group ${
-        isArmed
+      className={`w-full flex items-center justify-between px-2.5 py-1.5 min-h-[38px] h-[38px] rounded-xl text-xs font-semibold transition-all relative select-none group ${isArmed
           ? 'bg-zinc-200 dark:bg-zinc-800 border border-zinc-900 dark:border-white shadow-md'
           : isActive
-          ? 'bg-zinc-100 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-zinc-950 dark:text-white font-bold shadow-2xs'
-          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.04] border border-transparent'
-      }`}
+            ? 'bg-zinc-100 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-zinc-950 dark:text-white font-bold shadow-2xs'
+            : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.04] border border-transparent'
+        }`}
     >
       {isActive && (
         <span className="absolute left-1 top-1/2 -translate-y-1/2 w-1 h-4 rounded-full bg-zinc-950 dark:bg-white" />
@@ -152,13 +151,12 @@ function DesktopSidebarReorderItem({
           {...dragHandleProps}
           title="Press and hold (200ms) to drag and reorder"
           aria-label={`Press and hold to drag and reorder ${sec.label}`}
-          className={`p-1 rounded shrink-0 transition-colors cursor-grab active:cursor-grabbing touch-none ${
-            isArmed
+          className={`p-1 rounded shrink-0 transition-colors cursor-grab active:cursor-grabbing touch-none ${isArmed
               ? 'text-zinc-950 dark:text-white bg-zinc-300/60 dark:bg-zinc-800'
               : isPressing
-              ? 'text-zinc-800 dark:text-zinc-200 bg-zinc-200/60 dark:bg-white/10'
-              : 'text-zinc-400 hover:text-zinc-900 dark:text-zinc-500 dark:hover:text-white'
-          }`}
+                ? 'text-zinc-800 dark:text-zinc-200 bg-zinc-200/60 dark:bg-white/10'
+                : 'text-zinc-400 hover:text-zinc-900 dark:text-zinc-500 dark:hover:text-white'
+            }`}
         >
           <GripVertical className="w-3.5 h-3.5" />
         </button>
@@ -196,9 +194,8 @@ function DesktopSidebarReorderItem({
         onClick={onSelect}
         className="flex-1 flex items-center gap-2 min-w-0 px-1 py-0.5 text-left cursor-pointer"
       >
-        <Icon className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-          isActive ? 'text-zinc-950 dark:text-white' : 'text-zinc-500 group-hover:text-zinc-800 dark:text-zinc-400 dark:group-hover:text-zinc-200'
-        }`} />
+        <Icon className={`w-3.5 h-3.5 shrink-0 transition-colors ${isActive ? 'text-zinc-950 dark:text-white' : 'text-zinc-500 group-hover:text-zinc-800 dark:text-zinc-400 dark:group-hover:text-zinc-200'
+          }`} />
         <span className={`truncate text-xs ${!isVisible ? 'line-through text-zinc-400 dark:text-zinc-600' : ''}`}>
           {sec.label}
         </span>
@@ -207,11 +204,10 @@ function DesktopSidebarReorderItem({
       {/* Badge & Visibility Toggle */}
       <div className="flex items-center gap-1.5 shrink-0">
         {badge !== undefined && (
-          <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md ${
-            isActive 
-              ? 'bg-zinc-950 text-white border border-zinc-950 dark:bg-white dark:text-black dark:border-white' 
+          <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md ${isActive
+              ? 'bg-zinc-950 text-white border border-zinc-950 dark:bg-white dark:text-black dark:border-white'
               : 'bg-zinc-100 text-zinc-600 border border-zinc-200 dark:bg-white/5 dark:text-zinc-400 dark:border-white/10'
-          }`}>
+            }`}>
             {badge}
           </span>
         )}
@@ -247,19 +243,19 @@ export interface DesktopProfileSidebarProps {
   isPublicView?: boolean;
 }
 
-export function DesktopProfileSidebar({ 
+export function DesktopProfileSidebar({
   onClose,
   onSelectSection,
-  isPublicView = false 
+  isPublicView = false
 }: DesktopProfileSidebarProps) {
-  const { 
-    profile, 
+  const {
+    profile,
     savedBaseline,
     liveProfile,
-    activeSection, 
-    setActiveSection, 
-    isSaving, 
-    saveProfile, 
+    activeSection,
+    setActiveSection,
+    isSaving,
+    saveProfile,
     currentIdentifier,
     userProfiles,
     handleSwitchPersona,
@@ -304,10 +300,10 @@ export function DesktopProfileSidebar({
   const skillsCount = Array.isArray(profile.skills) ? profile.skills.length : 0;
   const servicesCount = Array.isArray(profile.services) ? profile.services.length : 0;
   const projectsCount = Array.isArray(profile.projects) ? profile.projects.length : 0;
-  
+
   // Count hidden sections for Archive badge
-  const hiddenCount = sectionVisibility 
-    ? Object.values(sectionVisibility).filter(v => v === false).length 
+  const hiddenCount = sectionVisibility
+    ? Object.values(sectionVisibility).filter(v => v === false).length
     : 0;
 
   const customFieldsCount = Array.isArray(profile.customFields) ? profile.customFields.length : 0;
@@ -348,8 +344,8 @@ export function DesktopProfileSidebar({
       case 'recommendations':
         return Array.isArray(profile.recommendations) && profile.recommendations.length > 0 ? profile.recommendations.length : undefined;
       case 'teamMembers':
-        return Array.isArray(profile.teamMembers) && profile.teamMembers.length > 0 
-          ? `${profile.teamMembers.length} members` 
+        return Array.isArray(profile.teamMembers) && profile.teamMembers.length > 0
+          ? `${profile.teamMembers.length} members`
           : undefined;
       case 'companyInfo':
         return profile.company ? 'Configured' : undefined;
@@ -378,7 +374,7 @@ export function DesktopProfileSidebar({
   }, [isCompany]);
   const orderedCoreSections = React.useMemo(() => {
     if (!sectionOrder || sectionOrder.length === 0) return coreSections;
-    
+
     // Key mapping for variations in naming
     const normalizeKey = (k: string) => {
       if (k === 'about') return 'personalDetails';
@@ -432,11 +428,11 @@ export function DesktopProfileSidebar({
 
   return (
     <aside className="w-[min(320px,100%)] max-w-full sm:w-[300px] xl:w-[330px] shrink-0 h-full min-h-0 bg-white dark:bg-[#080D1A] border-r border-slate-200 dark:border-white/10 flex flex-col select-none relative z-30 shadow-2xl transition-colors overflow-hidden">
-      
+
       {/* 1. Header with Avtive Branding & Close Button */}
       <div className="p-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-3 shrink-0">
-        <Link 
-          href={`/profile/${currentIdentifier}`} 
+        <Link
+          href={`/profile/${currentIdentifier}`}
           className="flex items-center gap-2.5 group"
           title="Return to Public Profile"
         >
@@ -474,8 +470,8 @@ export function DesktopProfileSidebar({
       <div className="px-3.5 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-white/[0.02] shrink-0">
         <div className="flex items-center gap-3">
           <div className="relative w-10 h-10 rounded-full border-2 border-zinc-300 dark:border-zinc-700 overflow-hidden bg-zinc-200 dark:bg-zinc-800 shrink-0 shadow-sm">
-            <img 
-              src={profile.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=400&auto=format&fit=crop'} 
+            <img
+              src={profile.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=400&auto=format&fit=crop'}
               alt={profile.name}
               onError={(e) => {
                 e.currentTarget.src = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=400&auto=format&fit=crop';
@@ -491,7 +487,7 @@ export function DesktopProfileSidebar({
                 {profile.name || 'Your Profile'}
               </h3>
               {userProfiles && userProfiles.length > 1 && (
-                <ProfileSwitcher 
+                <ProfileSwitcher
                   currentProfileIdOrSlug={currentIdentifier}
                   initialProfiles={userProfiles}
                   onSelectProfile={handleSwitchPersona}
@@ -512,7 +508,7 @@ export function DesktopProfileSidebar({
 
       {/* 3. Section Navigation List with Drag-and-Drop & Visibility Toggles */}
       <div className="flex-1 overflow-y-auto py-2.5 px-2.5 space-y-2 scrollbar-thin scrollbar-thumb-white/10 smooth-scroll-container">
-        
+
         {/* Group 1: Core Profile Sections with Drag & Drop Reordering */}
         <div>
           <div className="flex items-center justify-between px-2 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500 font-mono">
@@ -520,10 +516,10 @@ export function DesktopProfileSidebar({
             {!isPublicView && <span className="text-[9px] text-zinc-500 dark:text-zinc-400 lowercase">drag to reorder</span>}
           </div>
 
-          <Reorder.Group 
-            axis="y" 
-            values={orderedCoreSections} 
-            onReorder={handleReorderCore} 
+          <Reorder.Group
+            axis="y"
+            values={orderedCoreSections}
+            onReorder={handleReorderCore}
             className="space-y-1"
           >
             {orderedCoreSections.map((sec, index) => {

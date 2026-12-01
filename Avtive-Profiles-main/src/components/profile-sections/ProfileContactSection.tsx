@@ -62,48 +62,49 @@ export function ProfileContactSection({
   );
 
   const lastProfileIdRef = React.useRef(profile.id);
+  const wasEditingRef = React.useRef(isEditing);
   React.useEffect(() => {
+    const buildNext = () => ({
+      email: profile.email || '',
+      phone: profile.phone || '',
+      phoneType: profile.phoneType || 'Mobile',
+      whatsapp: profile.whatsapp || '',
+      location: profile.location || '',
+      country: profile.country || '',
+      officeAddress: profile.officeAddress || '',
+      website: profile.website || '',
+      websites: Array.isArray(profile.websites) ? profile.websites : (profile.website ? [{ url: profile.website, label: 'Personal Website' }] : []),
+      birthday: profile.birthday || '',
+      googleMapsUrl: profile.googleMapsUrl || '',
+    });
+
     const isProfileSwitch = profile.id !== lastProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasEditingRef.current && !isEditing;
+    wasEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastProfileIdRef.current = profile.id;
-      const nextDraft = {
-        email: profile.email || '',
-        phone: profile.phone || '',
-        phoneType: profile.phoneType || 'Mobile',
-        whatsapp: profile.whatsapp || '',
-        location: profile.location || '',
-        country: profile.country || '',
-        officeAddress: profile.officeAddress || '',
-        website: profile.website || '',
-        websites: Array.isArray(profile.websites) ? profile.websites : (profile.website ? [{ url: profile.website, label: 'Personal Website' }] : []),
-        birthday: profile.birthday || '',
-        googleMapsUrl: profile.googleMapsUrl || '',
-      };
-      setContactDraft(nextDraft);
-      setSnapshot(nextDraft);
+      const nextDraft = buildNext();
+      if (isProfileSwitch || exitedEdit || JSON.stringify(nextDraft) !== JSON.stringify(snapshot)) {
+        setContactDraft(nextDraft);
+        setSnapshot(nextDraft);
+      }
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(undefined);
+      }
       return;
     }
 
     if (!isDirty) {
-      const nextDraft = {
-        email: profile.email || '',
-        phone: profile.phone || '',
-        phoneType: profile.phoneType || 'Mobile',
-        whatsapp: profile.whatsapp || '',
-        location: profile.location || '',
-        country: profile.country || '',
-        officeAddress: profile.officeAddress || '',
-        website: profile.website || '',
-        websites: Array.isArray(profile.websites) ? profile.websites : (profile.website ? [{ url: profile.website, label: 'Personal Website' }] : []),
-        birthday: profile.birthday || '',
-        googleMapsUrl: profile.googleMapsUrl || '',
-      };
+      const nextDraft = buildNext();
       if (JSON.stringify(nextDraft) !== JSON.stringify(snapshot)) {
         setContactDraft(nextDraft);
         setSnapshot(nextDraft);
       }
     }
   }, [
+    isEditing,
     profile.id,
     profile.email,
     profile.phone,
@@ -192,7 +193,7 @@ export function ProfileContactSection({
             onSelectSection('contact', 'email');
           }}
           className="absolute top-4 right-6 opacity-0 group-hover/contact:opacity-100 transition-opacity bg-primary text-primary-foreground text-[11px] font-semibold px-2.5 py-1 rounded-full shadow-md flex items-center gap-1 hover:scale-105 z-10 cursor-pointer"
-          title="Edit Contact in Sliding Editor"
+          title={canEdit && !isEditing ? 'Click to edit Contact details' : undefined}
         >
           <Pencil className="w-3 h-3" />
           <span>Edit Contact</span>

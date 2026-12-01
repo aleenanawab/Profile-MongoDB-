@@ -343,6 +343,118 @@ export function sanitizeProfileForShare(
   return cloned;
 }
 
+export type ProfileAudienceMode = 'owner' | 'public' | 'connection';
+
+/**
+ * Client-safe audience projection for owner Desktop & Mobile previews:
+ * - 'owner': full profile for My Profile
+ * - 'public': hides owner-hidden sections, private/never_share fields, or name-only if profileVisibility === 'private'
+ * - 'connection': shows public + permissible private fields (still excluding never_share & owner-hidden sections)
+ */
+export function sanitizeProfileForAudience(
+  profile: ProfileData,
+  audience: ProfileAudienceMode
+): ProfileData {
+  if (audience === 'owner') {
+    return profile;
+  }
+
+  if (audience === 'public' && profile.profileVisibility === 'private') {
+    return {
+      ...profile,
+      profileVisibility: 'private',
+      backgroundType: 'default',
+      activeBackgroundThemeId: '',
+      customBackgroundImage: '',
+      customBackgroundVideo: '',
+      savedBackgroundThemeIds: [],
+      avatar: '',
+      coverImage: undefined,
+      designation: '',
+      professionalTitle: '',
+      headline: '',
+      tagline: '',
+      company: '',
+      location: '',
+      country: '',
+      officeAddress: '',
+      bio: '',
+      about: '',
+      shortBio: '',
+      fullBio: '',
+      email: '',
+      phone: '',
+      whatsapp: '',
+      website: '',
+      websites: [],
+      customContacts: [],
+      skills: [],
+      services: [],
+      projects: [],
+      experiences: [],
+      experience: [],
+      education: [],
+      certifications: [],
+      recommendations: [],
+      languages: [],
+      customFields: [],
+      dynamicSections: [],
+      featured: [],
+      honorsAwards: [],
+      publications: [],
+      patents: [],
+      courses: [],
+      testScores: [],
+      organizations: [],
+      interests: [],
+      volunteerExperiences: [],
+      volunteer: [],
+      teamMembers: [],
+      socials: [],
+      socialLinks: [],
+      introductionMedia: null,
+      resumeUrl: '',
+      resumeFileName: '',
+      openToWork: undefined,
+      companyInfo: undefined,
+    };
+  }
+
+  const selectedFields: string[] = [];
+  for (const field of SHAREABLE_FIELDS) {
+    const tier = getFieldPrivacyTier(profile, field.key);
+    if (tier === 'never_share') continue;
+    if (isFieldOwnerHidden(profile, field.key)) continue;
+    if (audience === 'public' && tier === 'private') {
+      const explicitPrivate = profile.fieldPrivacy?.[field.key] === 'private';
+      const settings = (profile.sharingSettings || {}) as Record<string, any>;
+      if (!explicitPrivate && field.sharingSettingsKey && settings[field.sharingSettingsKey] === true) {
+        selectedFields.push(field.key);
+      }
+      continue;
+    }
+    selectedFields.push(field.key);
+  }
+
+  if (Array.isArray(profile.customFields)) {
+    for (const cf of profile.customFields) {
+      if (!cf || cf.visible === false || (cf as any).isPublic === false) continue;
+      const cfKey = `custom-field-${cf.id}`;
+      const tier = getFieldPrivacyTier(profile, cfKey);
+      if (tier === 'never_share') continue;
+      if (isFieldOwnerHidden(profile, cfKey)) continue;
+      if (audience === 'public' && tier === 'private') continue;
+      selectedFields.push(cfKey);
+    }
+  }
+
+  const projected = sanitizeProfileForShare(profile, { selectedFields });
+  return {
+    ...projected,
+    profileVisibility: profile.profileVisibility === 'private' ? 'private' : 'public',
+  };
+}
+
 /**
  * Helper summarizing items excluded due to privacy or template selection (for UI messages like SH4).
  */

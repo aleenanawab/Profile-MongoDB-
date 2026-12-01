@@ -3,14 +3,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { 
-  ChevronDown, 
-  Check, 
-  Plus, 
-  LayoutGrid, 
-  Sparkles, 
-  Terminal, 
-  Gem, 
+import {
+  ChevronDown,
+  Check,
+  Plus,
+  LayoutGrid,
+  Sparkles,
+  Terminal,
+  Gem,
   ExternalLink,
   Briefcase,
   X,
@@ -21,6 +21,8 @@ import {
   Users
 } from 'lucide-react';
 import { ProfileData, ProfileTheme, ProfileType } from '@/types/profile';
+import { DEFAULT_AVATAR } from '@/lib/defaultImages';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 
 interface ProfileSwitcherProps {
   currentProfileIdOrSlug?: string;
@@ -34,7 +36,7 @@ function setLastProfileCookie(p: { id: string; slug?: string; type?: string; use
   if (typeof document === 'undefined') return;
   try {
     document.cookie = `avtive_last_profile=${encodeURIComponent(JSON.stringify(p))}; path=/; max-age=31536000; SameSite=Lax`;
-  } catch {}
+  } catch { }
 }
 
 export function ProfileSwitcher({
@@ -75,7 +77,7 @@ export function ProfileSwitcher({
               if (parsed && (parsed.id === p.id || parsed.slug === p.slug)) {
                 return { ...p, ...parsed };
               }
-            } catch {}
+            } catch { }
           }
           return p;
         });
@@ -83,7 +85,7 @@ export function ProfileSwitcher({
       if (initialProfiles && initialProfiles.length > 0) {
         setLoading(false);
       }
-    } catch {}
+    } catch { }
   }, [initialProfiles]);
 
   // Fetch profiles ONLY when SSR initialProfiles was not supplied & listen for real-time updates
@@ -98,12 +100,12 @@ export function ProfileSwitcher({
             return;
           }
           if (!res.ok) return;
-          const data = await res.json();
-          if (active && data.profiles && Array.isArray(data.profiles) && data.profiles.length > 0) {
+          const { data } = await safeParseJsonResponse(res);
+          if (active && data?.profiles && Array.isArray(data.profiles) && data.profiles.length > 0) {
             setProfiles(data.profiles);
           }
         })
-        .catch(() => {})
+        .catch(() => { })
         .finally(() => {
           if (active) setLoading(false);
         });
@@ -136,7 +138,7 @@ export function ProfileSwitcher({
               prev.map((p) => (p.id === updated.id || p.slug === updated.slug ? { ...p, ...updated } : p))
             );
           }
-        } catch {}
+        } catch { }
       }
     };
 
@@ -172,7 +174,7 @@ export function ProfileSwitcher({
     const isTeam = type === 'team' || type === 'company';
     return {
       label: isTeam ? 'Team' : 'Personal',
-      bg: isTeam 
+      bg: isTeam
         ? 'bg-zinc-900/10 dark:bg-white/10 border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white'
         : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300',
       icon: isTeam ? <Users className="w-3 h-3" /> : <User className="w-3 h-3" />
@@ -212,9 +214,11 @@ export function ProfileSwitcher({
         })
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.profile) {
-        setCreateError(data.error || 'Failed to create profile.');
+      const { data } = await safeParseJsonResponse(res);
+      if (!res.ok || !data?.profile) {
+        setCreateError(
+          resolveApiErrorMessage(res, data, 'Failed to create profile.')
+        );
         setIsSubmittingNew(false);
         return;
       }
@@ -268,7 +272,7 @@ export function ProfileSwitcher({
 
       {/* Dropdown Menu */}
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-72 sm:w-84 rounded-2xl bg-white dark:bg-[#18181B] border border-slate-200 dark:border-zinc-800 shadow-2xl p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 text-left">
+        <div className="absolute right-0 mt-2 w-[min(18.5rem,calc(100vw-2rem))] @md:w-84 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-white dark:bg-[#18181B] border border-slate-200 dark:border-zinc-800 shadow-2xl p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 text-left">
           {/* Menu Header */}
           <div className="px-3 py-2 border-b border-slate-100 dark:border-zinc-800/80 mb-1 flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 font-mono">
@@ -295,11 +299,10 @@ export function ProfileSwitcher({
                     key={p.id}
                     type="button"
                     onClick={() => handleSwitch(p)}
-                    className={`w-full flex items-center justify-between gap-2.5 p-2 rounded-xl transition-all text-left cursor-pointer ${
-                      isSelected
-                        ? 'bg-slate-100 dark:bg-zinc-800/90 text-slate-900 dark:text-white font-bold'
-                        : 'hover:bg-slate-50 dark:hover:bg-zinc-800/50 text-slate-700 dark:text-zinc-300'
-                    }`}
+                    className={`w-full flex items-center justify-between gap-2.5 p-2 rounded-xl transition-all text-left cursor-pointer ${isSelected
+                      ? 'bg-slate-100 dark:bg-zinc-800/90 text-slate-900 dark:text-white font-bold'
+                      : 'hover:bg-slate-50 dark:hover:bg-zinc-800/50 text-slate-700 dark:text-zinc-300'
+                      }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="relative w-8 h-8 rounded-lg overflow-hidden border border-slate-200 dark:border-zinc-700 shrink-0 bg-slate-200 dark:bg-zinc-800">
@@ -307,7 +310,12 @@ export function ProfileSwitcher({
                           <img
                             src={p.avatar}
                             alt={p.name}
-                            onError={(e) => { e.currentTarget.src = '/images/default-avatar.png'; }}
+                            onError={(e) => {
+                              if (!e.currentTarget.dataset.fallbackApplied) {
+                                e.currentTarget.dataset.fallbackApplied = '1';
+                                e.currentTarget.src = DEFAULT_AVATAR;
+                              }
+                            }}
                             className="w-full h-full object-cover"
                           />
                         ) : (
@@ -396,11 +404,10 @@ export function ProfileSwitcher({
                   <button
                     type="button"
                     onClick={() => setNewProfileType('individual')}
-                    className={`py-1 text-[10px] font-bold rounded-md flex items-center justify-center gap-1 transition-all ${
-                      newProfileType === 'individual'
-                        ? 'bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-2xs'
-                        : 'text-slate-600 dark:text-zinc-400'
-                    }`}
+                    className={`py-1 text-[10px] font-bold rounded-md flex items-center justify-center gap-1 transition-all ${newProfileType === 'individual'
+                      ? 'bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-2xs'
+                      : 'text-slate-600 dark:text-zinc-400'
+                      }`}
                   >
                     <User className="w-3 h-3" />
                     <span>Individual</span>
@@ -408,11 +415,10 @@ export function ProfileSwitcher({
                   <button
                     type="button"
                     onClick={() => setNewProfileType('team')}
-                    className={`py-1 text-[10px] font-bold rounded-md flex items-center justify-center gap-1 transition-all ${
-                      newProfileType === 'team'
-                        ? 'bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-2xs'
-                        : 'text-slate-600 dark:text-zinc-400'
-                    }`}
+                    className={`py-1 text-[10px] font-bold rounded-md flex items-center justify-center gap-1 transition-all ${newProfileType === 'team'
+                      ? 'bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-2xs'
+                      : 'text-slate-600 dark:text-zinc-400'
+                      }`}
                   >
                     <Users className="w-3 h-3" />
                     <span>Team</span>

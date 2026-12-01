@@ -3,18 +3,19 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { 
-  Loader2, 
-  AlertCircle, 
-  CheckCircle2, 
-  Eye, 
-  EyeOff, 
+import {
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
   ArrowLeft,
   KeyRound,
   Check
 } from 'lucide-react';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
 import { PasswordStrengthMeter } from '@/components/ui/premium-auth';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 
 export default function ResetPasswordClient() {
   const router = useRouter();
@@ -99,10 +100,16 @@ export default function ResetPasswordClient() {
         })
       });
 
-      const data = await res.json();
+      const { data } = await safeParseJsonResponse<Record<string, any>>(res);
 
-      if (!res.ok) {
-        setErrorMessage(data.error || 'Failed to reset password. The link may have expired.');
+      if (!res.ok || !data) {
+        setErrorMessage(
+          resolveApiErrorMessage(
+            res,
+            data,
+            'Failed to reset password. The link may have expired.'
+          )
+        );
         setIsLoading(false);
         return;
       }
@@ -269,7 +276,7 @@ export default function ResetPasswordClient() {
   const desktopView = (
     <div className="w-full flex-1 flex flex-col justify-center items-center p-6 sm:p-10">
       <div className="w-full max-w-[440px] mb-5 flex flex-col items-center text-center">
-        <Link 
+        <Link
           href="/login"
           className="inline-flex items-center gap-2 mb-3 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
         >

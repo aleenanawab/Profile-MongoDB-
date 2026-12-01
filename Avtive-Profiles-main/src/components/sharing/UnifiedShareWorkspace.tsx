@@ -25,6 +25,7 @@ import {
   Contact,
   AlertCircle
 } from 'lucide-react';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 import { buildProfileUrlForMode } from '@/lib/profileScreenMode';
 import { PrivacyTier, ProfileData } from '@/types/profile';
 import {
@@ -76,6 +77,7 @@ export interface UnifiedShareWorkspaceProps {
   onAuthRequired?: () => void;
   onSwitchToPublicShare?: () => void;
   isDark?: boolean;
+  viewMode?: 'desktop' | 'mobile';
 }
 
 type MainTab = 'share' | 'links' | 'templates';
@@ -96,7 +98,8 @@ export function UnifiedShareWorkspace({
   onUpdateProfile,
   onAuthRequired,
   onSwitchToPublicShare,
-  isDark = false
+  isDark = false,
+  viewMode = 'desktop'
 }: UnifiedShareWorkspaceProps) {
   const [roles, setRoles] = useState<ProfileData[]>(
     userProfiles && userProfiles.length > 0 ? userProfiles : [profile]
@@ -187,8 +190,8 @@ export function UnifiedShareWorkspace({
           return;
         }
         if (!res.ok) return;
-        const data = await res.json();
-        if (active && data.profiles && Array.isArray(data.profiles) && data.profiles.length > 0) {
+        const { data } = await safeParseJsonResponse(res);
+        if (active && data?.profiles && Array.isArray(data.profiles) && data.profiles.length > 0) {
           setRoles(data.profiles);
         }
       })
@@ -415,15 +418,17 @@ export function UnifiedShareWorkspace({
           updatedData: { fieldPrivacy: nextFieldPrivacy }
         })
       });
-      const data = await res.json().catch(() => ({}));
+      const { data } = await safeParseJsonResponse(res);
       if (res.status === 401) {
         markAuthRequired();
-        throw new Error(data.error || 'Your session has expired. Please sign in again.');
+        throw new Error(data?.error || 'Your session has expired. Please sign in again.');
       }
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to update privacy classification.');
+        throw new Error(
+          resolveApiErrorMessage(res, data, 'Failed to update privacy classification.')
+        );
       }
-      const updated = data.profile || { ...activeProfile, fieldPrivacy: nextFieldPrivacy };
+      const updated = data?.profile || { ...activeProfile, fieldPrivacy: nextFieldPrivacy };
       setPatchedPrivacyByProfile((prev) => ({
         ...prev,
         [updated.id]: updated.fieldPrivacy || nextFieldPrivacy
@@ -482,13 +487,15 @@ export function UnifiedShareWorkspace({
           })
         });
 
-        const data = await res.json().catch(() => ({}));
+        const { data } = await safeParseJsonResponse(res);
         if (res.status === 401) {
           markAuthRequired();
-          throw new Error(data.error || 'Your session has expired. Please sign in again.');
+          throw new Error(data?.error || 'Your session has expired. Please sign in again.');
         }
-        if (!res.ok || !data.link) {
-          throw new Error(data.error || 'Could not generate secure share link.');
+        if (!res.ok || !data?.link) {
+          throw new Error(
+            resolveApiErrorMessage(res, data, 'Could not generate secure share link.')
+          );
         }
 
         setGeneratedLink(data.link);
@@ -581,13 +588,13 @@ export function UnifiedShareWorkspace({
           profileId: activeProfile.id
         })
       });
-      const data = await res.json().catch(() => ({}));
+      const { data } = await safeParseJsonResponse(res);
       if (res.status === 401) {
         markAuthRequired();
-        throw new Error(data.error || 'Your session has expired. Please sign in again.');
+        throw new Error(data?.error || 'Your session has expired. Please sign in again.');
       }
-      if (!res.ok || !data.template) {
-        throw new Error(data.error || 'Failed to save template.');
+      if (!res.ok || !data?.template) {
+        throw new Error(resolveApiErrorMessage(res, data, 'Failed to save template.'));
       }
       setActiveTemplateId(data.template.id);
       setActiveTemplateName(data.template.name);
@@ -612,31 +619,33 @@ export function UnifiedShareWorkspace({
     ? Math.min(100, Math.round((selectedFields.length / totalSharableCount) * 100))
     : 0;
 
+  const isMobileView = viewMode === 'mobile';
+
   if (!isOpen) return null;
 
   return (
     <div
       data-testid="unified-share-workspace"
       aria-label="Unified Profile Sharing"
-      className="w-full flex-1 min-h-0 overflow-y-auto overscroll-contain bg-zinc-50 dark:bg-black text-zinc-950 dark:text-white animate-in fade-in duration-150 font-sans text-left"
+      className={`w-full ${isMobileView ? 'min-h-0' : 'flex-1 min-h-0 overflow-y-auto overscroll-contain'} bg-zinc-50 dark:bg-black text-zinc-950 dark:text-white animate-in fade-in duration-150 font-sans text-left`}
     >
       {/* Top Persistent In-Page Header */}
       {subView === 'configure' && (
-        <header className="sticky top-0 z-20 px-4 sm:px-6 pt-3.5 pb-3 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md">
-          <div className="max-w-3xl mx-auto space-y-3">
+        <header className="sticky top-0 z-20 px-3.5 @md:px-6 pt-3 pb-3 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md">
+          <div className="max-w-3xl mx-auto space-y-2.5 @md:space-y-3">
             {/* Row 1: Back & Title */}
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                className="min-h-[38px] px-2.5 @md:px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0"
                 aria-label="Back to Profile"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
               </button>
 
-              <h1 className="text-base sm:text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
+              <h1 className="text-sm @md:text-lg font-bold tracking-tight text-zinc-950 dark:text-white truncate">
                 {activeTab === 'share'
                   ? 'Share Profile'
                   : activeTab === 'links'
@@ -644,7 +653,7 @@ export function UnifiedShareWorkspace({
                     : 'Share Templates'}
               </h1>
 
-              <div className="w-[68px] shrink-0" aria-hidden="true" />
+              <div className="w-10 @md:w-[68px] shrink-0" aria-hidden="true" />
             </div>
 
             {/* Row 2: Active Profile Identity Card + Switcher */}
@@ -668,7 +677,7 @@ export function UnifiedShareWorkspace({
                   )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white truncate">
+                      <span className="text-xs @md:text-sm font-bold text-zinc-950 dark:text-white truncate">
                         {activeProfile.profileName || activeProfile.name}
                       </span>
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-200/80 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 font-mono uppercase shrink-0">
@@ -740,7 +749,7 @@ export function UnifiedShareWorkspace({
                     key={t.id}
                     type="button"
                     onClick={() => setActiveTab(t.id)}
-                    className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${active
+                    className={`py-2 px-1.5 @md:px-2 rounded-xl text-[11px] @md:text-xs font-semibold flex items-center justify-center gap-1 @md:gap-1.5 transition-all cursor-pointer ${active
                       ? 'bg-black text-white dark:bg-white dark:text-black shadow-2xs'
                       : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
                       }`}
@@ -756,17 +765,17 @@ export function UnifiedShareWorkspace({
       )}
 
       {/* Main In-Page Content Body */}
-      <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-5">
+      <div className="w-full max-w-3xl mx-auto px-3.5 @md:px-6 py-4 @md:py-6 space-y-4 @md:space-y-5">
         {isAuthRequired && (
           <div
             data-testid="share-auth-required-banner"
             role="alert"
-            className="rounded-2xl border-2 border-zinc-900 dark:border-white bg-white dark:bg-[#111111] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm"
+            className="rounded-2xl border-2 border-zinc-900 dark:border-white bg-white dark:bg-[#111111] p-3.5 @md:p-5 flex flex-col @md:flex-row @md:items-center justify-between gap-3 shadow-sm"
           >
             <div className="flex items-start gap-3">
               <AlertCircle className="w-5 h-5 text-zinc-950 dark:text-white shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <div className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white">
+                <div className="text-xs @md:text-sm font-bold text-zinc-950 dark:text-white">
                   Session expired — sign in required
                 </div>
                 <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
@@ -1046,7 +1055,7 @@ export function UnifiedShareWorkspace({
                 </div>
               )}
 
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium flex items-center gap-1">
                   <Clock className="w-3 h-3" />
                   Expiry:
@@ -1075,7 +1084,7 @@ export function UnifiedShareWorkspace({
                 </div>
               </div>
 
-              <div className="grid grid-cols-5 gap-1.5 pt-1">
+              <div className="grid grid-cols-3 @md:grid-cols-5 gap-1.5 pt-1">
                 <button
                   type="button"
                   disabled={isGeneratingLink}

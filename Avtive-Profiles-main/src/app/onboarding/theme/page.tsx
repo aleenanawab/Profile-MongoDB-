@@ -6,6 +6,7 @@ import { Check, ArrowRight, ArrowLeft } from 'lucide-react';
 import { ProfileTheme } from '@/types/profile';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
 import { usePortfolioTheme, PortfolioTheme } from '@/context/ThemeContext';
+import { safeParseJsonResponse } from '@/lib/utils';
 
 interface ThemeCardData {
   id: ProfileTheme;
@@ -55,8 +56,9 @@ function ThemeStepContent() {
   // If user is already authenticated with a completed profile, redirect directly to profile view
   useEffect(() => {
     fetch('/api/auth/me')
-      .then((res) => res.json())
+      .then((res) => (res.ok ? safeParseJsonResponse(res).then((r) => r.data) : null))
       .then((data) => {
+        if (!data) return;
         if (data.user && data.onboardingCompleted && data.hasProfile) {
           const targetSlug = data.profileSlug || data.profiles?.[0]?.slug || data.profile?.slug || data.profile?.id || data.user.id;
           if (targetSlug) {

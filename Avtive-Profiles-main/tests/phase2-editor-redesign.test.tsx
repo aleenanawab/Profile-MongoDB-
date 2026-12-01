@@ -163,6 +163,8 @@ import { POST as uploadPOST } from '../src/app/api/upload/route';
 import { normalizeMimeType, uploadToCloudinary } from '../src/lib/storage/cloudinary';
 import { v2 as cloudinary } from 'cloudinary';
 import { getThemeConfig } from '../src/components/ui/themeStyles';
+import { POST as registerPOST } from '../src/app/api/auth/register/route';
+import { ExchangeContactModal } from '../src/components/modals/ExchangeContactModal';
 
 const SAMPLE_PROFILE: ProfileData = {
   id: 'prof-phase2-1',
@@ -715,6 +717,8 @@ async function runTests() {
       assert.ok(!visitorText.includes('elena@avtive.test'), 'Private visitor view must hide email');
 
       // ── 6. Full PublicProfileClient In-Page Mode Switching (preview | edit | share) & History ─
+      await new Promise((r) => setTimeout(r, 30));
+      collections.profiles.splice(0, collections.profiles.length, clone(SAMPLE_PROFILE));
       dom.window.localStorage.clear();
       const { AppRouterContext } = await import(
         'next/dist/shared/lib/app-router-context.shared-runtime'
@@ -738,6 +742,7 @@ async function runTests() {
               ThemeProvider,
               null,
               React.createElement(PublicProfileClient, {
+                key: 'public-profile-initial',
                 initialProfile: clone(SAMPLE_PROFILE),
                 session: OWNER_USER,
                 isOwner: true,
@@ -755,40 +760,180 @@ async function runTests() {
       assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 0);
       assert.strictEqual(container.querySelectorAll('[data-testid="unified-share-workspace"]').length, 0);
 
-      // Preview uses single natural-scrolling layout with strictly one ProfileSectionTabBar and no duplicate mobile phone frame
+      // Preview uses persistent DualScreenWorkspace with Desktop screen + synchronized Smartphone Preview frame
       const desktopPanelEl = container.querySelector('#profile-scroll-panel');
       const mobilePanelEl = container.querySelector('#mobile-profile-scroll-panel');
       const desktopNav = desktopPanelEl?.querySelector('[data-testid="profile-section-tabbar"]');
-      assert.ok(desktopPanelEl && desktopNav, 'Section navigation must render inside primary profile panel');
-      assert.strictEqual(mobilePanelEl, null, 'Preview must not render a duplicate mobile phone panel');
+      const mobileNav = mobilePanelEl?.querySelector('[data-testid="profile-section-tabbar"]');
+      assert.ok(desktopPanelEl, 'Primary desktop profile panel must render');
+      assert.ok(desktopNav, 'Section navigation must render inside primary profile panel');
+      assert.ok(mobilePanelEl, 'Persistent smartphone phone panel must render alongside Preview');
+      assert.ok(
+        mobileNav,
+        `Section navigation must render inside smartphone phone panel (text=${mobilePanelEl?.textContent?.slice(0, 160)})`
+      );
+      // Owner sees identical owner actions (Edit Profile & Share Profile) in BOTH Desktop & Mobile preview
+      const desktopHasEditProfile = Array.from(desktopPanelEl!.querySelectorAll('button')).some(
+        (b) => (b.textContent || '').trim() === 'Edit Profile'
+      );
+      const mobileHasEditProfile = Array.from(mobilePanelEl!.querySelectorAll('button')).some(
+        (b) => (b.textContent || '').trim() === 'Edit Profile'
+      );
+      const mobileHasShareProfile = Array.from(mobilePanelEl!.querySelectorAll('button')).some(
+        (b) => (b.textContent || '').trim() === 'Share Profile'
+      );
+      assert.ok(desktopHasEditProfile, 'Owner sees Edit Profile on Desktop view');
+      assert.ok(mobileHasEditProfile, 'Owner sees Edit Profile on Mobile preview');
+      assert.ok(mobileHasShareProfile, 'Owner sees Share Profile on Mobile preview');
+      assert.strictEqual(
+        Array.from(mobilePanelEl!.querySelectorAll('button')).filter((b) => (b.textContent || '').trim() === 'Connect').length,
+        0,
+        'Owner mobile preview must not downgrade to visitor Connect button in My Profile mode'
+      );
+
+      // Clicking Edit Profile INSIDE mobile preview opens inline Edit mode while keeping profile-card-shell & smartphone preview mounted
+      const mobileHeroEditBtn = Array.from(mobilePanelEl!.querySelectorAll('button')).find(
+        (b) => (b.textContent || '').trim() === 'Edit Profile'
+      ) as HTMLButtonElement | undefined;
+      assert.ok(mobileHeroEditBtn);
+      await React.act(async () => {
+        mobileHeroEditBtn!.click();
+      });
+      assert.strictEqual(dom.window.location.search, '?edit=true', 'Clicking Edit inside mobile preview opens inline Edit mode');
+      assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 0, 'Separate ProfileEditorView must NOT replace profile card');
+      assert.ok(container.querySelector('[data-testid="inline-edit-toolbar"]'), 'Compact inline edit toolbar mounts');
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-editing'),
+        'true',
+        'Original profile-card-shell enters inline editing mode'
+      );
+      assert.ok(container.querySelector('#profile-scroll-panel'), 'Original profile scroll panel stays mounted on Edit');
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Mobile preview remains mounted when Edit opens from mobile');
+      await React.act(async () => {
+        const cancelFromMobileEdit = Array.from(
+          container.querySelector('[data-testid="inline-edit-toolbar"]')!.querySelectorAll('button')
+        ).find((b) => b.textContent?.trim() === 'Cancel');
+        cancelFromMobileEdit?.click();
+      });
+      assert.strictEqual(dom.window.location.search, '', 'Returns cleanly to Preview from Edit');
+
+      // Clicking Share Profile INSIDE mobile preview opens Share workspace while keeping smartphone preview mounted
+      const mobileShareTrigger = Array.from(
+        container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
+      ).find((b) => (b.textContent || '').trim() === 'Share Profile') as HTMLButtonElement | undefined;
+      assert.ok(mobileShareTrigger, 'Share Profile button exists inside mobile preview');
+      await React.act(async () => {
+        mobileShareTrigger!.click();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      assert.strictEqual(dom.window.location.search, '?share=true', 'Clicking Share inside mobile preview opens Share mode');
+      assert.ok(container.querySelector('[data-testid="unified-share-workspace"]'), 'Share workspace opens from mobile preview Share click');
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Smartphone preview remains mounted beside Share workspace');
+      await React.act(async () => {
+        (container.querySelector('button[aria-label="Back to Profile"]') as HTMLButtonElement | null)?.click();
+      });
+      assert.strictEqual(dom.window.location.search, '', 'Returns cleanly from Share back to Preview');
+
+      // Owner Audience Controls (My Profile -> Public -> Connection -> My Profile) sync BOTH Desktop & Mobile
+      const publicAudienceBtn = container.querySelector('[data-testid="audience-option-public"]') as HTMLButtonElement | null;
+      const connectionAudienceBtn = container.querySelector('[data-testid="audience-option-connection"]') as HTMLButtonElement | null;
+      const ownerAudienceBtn = container.querySelector('[data-testid="audience-option-owner"]') as HTMLButtonElement | null;
+      assert.ok(publicAudienceBtn && connectionAudienceBtn && ownerAudienceBtn, 'Owner sees My Profile, Public, and Connection audience controls');
+      await React.act(async () => {
+        publicAudienceBtn!.click();
+      });
+      const desktopAfterPublic = container.querySelector('#profile-scroll-panel')!;
+      const mobileAfterPublic = container.querySelector('#mobile-profile-scroll-panel')!;
+      assert.ok(
+        Array.from(desktopAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Connect') &&
+        Array.from(mobileAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Connect'),
+        'Selecting Public audience shows Connect action on both Desktop and Mobile'
+      );
+      assert.ok(
+        Array.from(desktopAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Save Contact') &&
+        Array.from(mobileAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Save Contact'),
+        'Selecting Public audience shows Save Contact on both Desktop and Mobile'
+      );
+      assert.ok(
+        Array.from(desktopAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').includes('Share Details')) &&
+        Array.from(mobileAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').includes('Share Details')),
+        'Selecting Public audience shows Share Details on both Desktop and Mobile'
+      );
+      assert.strictEqual(
+        Array.from(mobileAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit Profile'),
+        false,
+        'Selecting Public audience hides owner Edit Profile in mobile preview'
+      );
+
+      // Interactive visitor modal actions work from inside Mobile preview (QR & Connect)
+      const mobileQrBtn = mobileAfterPublic.querySelector('button[aria-label="QR Code"]') as HTMLButtonElement | null;
+      assert.ok(mobileQrBtn, 'QR Code button exists inside mobile preview');
+      await React.act(async () => {
+        mobileQrBtn!.click();
+      });
+      assert.ok((container.textContent || '').includes('Download High-Resolution QR'), 'Clicking QR inside mobile preview opens QRFullscreenModal');
+      const qrModalImgs = Array.from(container.querySelectorAll('img')).map((img) => img.getAttribute('src'));
+      assert.ok(!qrModalImgs.some((s) => s === ''), 'QRFullscreenModal renders zero empty img src attributes');
+      await React.act(async () => {
+        (container.querySelector('button[aria-label="Close modal"]') as HTMLButtonElement | null)?.click();
+      });
+
+      const mobileConnectBtn = Array.from(mobileAfterPublic.querySelectorAll('button')).find(
+        (b) => (b.textContent || '').trim() === 'Connect'
+      ) as HTMLButtonElement | undefined;
+      assert.ok(mobileConnectBtn);
+      await React.act(async () => {
+        mobileConnectBtn!.click();
+      });
+      assert.ok((container.textContent || '').includes('Leave your details to establish a direct connection'), 'Clicking Connect inside mobile preview opens ExchangeContactModal');
+      await React.act(async () => {
+        (container.querySelector('button[aria-label="Close modal"]') as HTMLButtonElement | null)?.click();
+      });
+
+      await React.act(async () => {
+        connectionAudienceBtn!.click();
+      });
+      assert.ok(
+        Array.from(container.querySelector('#profile-scroll-panel')!.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Connected') &&
+        Array.from(container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Connected'),
+        'Selecting Connection audience reflects Connected state on both Desktop and Mobile'
+      );
+      await React.act(async () => {
+        ownerAudienceBtn!.click();
+      });
+      assert.ok(
+        Array.from(container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit Profile'),
+        'Returning to My Profile restores owner actions in Mobile preview'
+      );
       assert.strictEqual(
         container.querySelectorAll('[data-testid="profile-section-tabbar"]').length,
-        1,
-        'Must render strictly one ProfileSectionTabBar in preview layout without duplicate navs'
+        2,
+        'Must render strictly one ProfileSectionTabBar per screen (Desktop + persistent Mobile frame)'
       );
       const previewRootEl = container.firstElementChild as HTMLElement | null;
-      assert.ok(previewRootEl?.className.includes('min-h-[100dvh]'), 'Preview uses natural document min-height scrolling');
-      assert.ok(!previewRootEl?.className.includes('max-h-[100dvh] overflow-hidden'), 'Preview avoids vertical scroll trap');
+      assert.ok(previewRootEl?.className.includes('h-[100dvh]'), 'Persistent dual-screen workspace manages viewport height cleanly');
 
-      const desktopHeroEl = desktopPanelEl?.querySelector('#section-hero');
-      const desktopAboutEl = desktopPanelEl?.querySelector('#section-personalDetails');
-      assert.ok(desktopHeroEl && desktopAboutEl && desktopNav, 'Hero, TabBar, and Content Sections exist in DOM');
+      const refreshedDesktopPanel = container.querySelector('#profile-scroll-panel');
+      const refreshedDesktopNav = refreshedDesktopPanel?.querySelector('[data-testid="profile-section-tabbar"]');
+      const desktopHeroEl = refreshedDesktopPanel?.querySelector('#section-hero');
+      const desktopAboutEl = refreshedDesktopPanel?.querySelector('#section-personalDetails');
+      assert.ok(desktopHeroEl && desktopAboutEl && refreshedDesktopNav, 'Hero, TabBar, and Content Sections exist in DOM');
       assert.ok(
-        Boolean(desktopHeroEl.compareDocumentPosition(desktopNav) & 4), // DOCUMENT_POSITION_FOLLOWING
+        Boolean(desktopHeroEl.compareDocumentPosition(refreshedDesktopNav) & 4), // DOCUMENT_POSITION_FOLLOWING
         'ProfileSectionTabBar must appear AFTER HeroSection action buttons'
       );
       assert.ok(
-        Boolean(desktopNav.compareDocumentPosition(desktopAboutEl) & 4),
+        Boolean(refreshedDesktopNav.compareDocumentPosition(desktopAboutEl) & 4),
         'ProfileSectionTabBar must appear BEFORE profile content sections'
       );
-      const tabButtons = Array.from(desktopNav.querySelectorAll('button[data-section-tab]')) as HTMLButtonElement[];
+      const tabButtons = Array.from(refreshedDesktopNav.querySelectorAll('button[data-section-tab]')) as HTMLButtonElement[];
       assert.ok(tabButtons.length >= 4, 'Icon section buttons render');
       for (const tabBtn of tabButtons) {
         assert.ok(tabBtn.getAttribute('aria-label'), 'Each icon tab button requires aria-label');
         assert.ok(tabBtn.getAttribute('title'), 'Each icon tab button requires tooltip title');
         assert.strictEqual((tabBtn.textContent || '').trim(), '', 'Icon section tabs must not render visible text labels');
       }
-      const aboutIconTab = desktopNav.querySelector('button[data-section-tab="personalDetails"]') as HTMLButtonElement | null;
+      const aboutIconTab = refreshedDesktopNav.querySelector('button[data-section-tab="personalDetails"]') as HTMLButtonElement | null;
       assert.ok(aboutIconTab, 'About icon tab exists');
       await React.act(async () => {
         aboutIconTab!.click();
@@ -894,6 +1039,38 @@ async function runTests() {
         'Single AvtiveDigitalCard adapts directly to mobile preview dimensions'
       );
 
+      // Entering Edit while in Mobile view preserves mobile dimensions & returns to Mobile view on Done/Cancel!
+      await React.act(async () => {
+        mobileToggle!.click();
+      });
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-view-mode'),
+        'mobile'
+      );
+      const mobileEditTrigger = container.querySelector('button[aria-label="Edit Profile"]') as HTMLButtonElement | null;
+      assert.ok(mobileEditTrigger);
+      await React.act(async () => {
+        mobileEditTrigger!.click();
+      });
+      assert.strictEqual(dom.window.location.search, '?edit=true', 'Mobile preview enters inline edit mode');
+      const cardShellDuringMobileEdit = container.querySelector('[data-testid="profile-card-shell"]') as HTMLElement | null;
+      assert.strictEqual(cardShellDuringMobileEdit?.getAttribute('data-view-mode'), 'mobile', 'Entering Edit in Mobile mode preserves mobile viewMode');
+      assert.strictEqual(cardShellDuringMobileEdit?.getAttribute('data-editing'), 'true', 'Profile card enters editing inside mobile width');
+      assert.ok(cardShellDuringMobileEdit?.className.includes('max-w-[390px]'), 'Mobile width (390px) stays intact during inline Edit');
+      await React.act(async () => {
+        const doneInMobileEdit = Array.from(
+          container.querySelector('[data-testid="inline-edit-toolbar"]')!.querySelectorAll('button')
+        ).find((b) => b.textContent?.trim() === 'Done') as HTMLButtonElement | undefined;
+        doneInMobileEdit?.click();
+        for (let i = 0; i < 20 && dom.window.location.search !== ''; i++) {
+          await new Promise((r) => setTimeout(r, 30));
+        }
+      });
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-view-mode'),
+        'mobile',
+        'Exiting Edit via Done preserves selected Mobile preview mode'
+      );
       await React.act(async () => {
         desktopToggle!.click();
       });
@@ -957,32 +1134,345 @@ async function runTests() {
         );
       });
 
-      // Switch Preview -> Edit
+      // Switch Preview -> Inline Edit (keeps profile-card-shell, profile-scroll-panel, ProfileSectionTabBar, width, & live Smartphone Preview!)
       const editProfileBtn = container.querySelector('button[aria-label="Edit Profile"]') as HTMLButtonElement | null;
       assert.ok(editProfileBtn, 'Edit Profile button must exist in preview header');
       await React.act(async () => {
         editProfileBtn!.click();
       });
       assert.strictEqual(dom.window.location.search, '?edit=true', 'Clicking Edit updates URL query cleanly');
-      assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 1, 'Exactly one in-page editor mounts');
+      assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 0, 'Separate full-page editor must NOT replace profile card');
       assert.strictEqual(container.querySelectorAll('[data-testid="unified-share-workspace"]').length, 0, 'Edit and Share cannot overlap');
       assert.strictEqual(container.querySelector('[role="dialog"]'), null, 'No popup dialog on Edit');
-      assert.ok(!(container.textContent || '').includes('Zero-Color OS'), 'Preview content must be replaced during in-page Edit');
+      assert.ok(container.querySelector('[data-testid="inline-edit-toolbar"]'), 'Compact inline edit toolbar mounts');
+      assert.ok(container.querySelector('#profile-scroll-panel'), 'Original profile scroll panel stays mounted during inline Edit');
 
-      // Cancel Edit -> Preview
-      const pageCancelBtn = Array.from(container.querySelectorAll('button')).find(
+      const editDesktopScreen = container.querySelector('[aria-label="Desktop Working Screen"]') as HTMLElement | null;
+      const editMobileAside = container.querySelector('[aria-label="Mobile Working Screen"]') as HTMLElement | null;
+      const editMobileScrollPanel = container.querySelector('#mobile-profile-scroll-panel') as HTMLElement | null;
+      const editCardShell = container.querySelector('[data-testid="profile-card-shell"]') as HTMLElement | null;
+      assert.ok(
+        editDesktopScreen && editMobileAside && editMobileScrollPanel && editCardShell,
+        'DualScreenWorkspace keeps profile-card-shell & smartphone preview chassis side-by-side during inline Edit'
+      );
+      assert.strictEqual(editCardShell.getAttribute('data-editing'), 'true', 'AvtiveDigitalCard enters editing mode inside profile-card-shell');
+      assert.ok(editCardShell.className.includes('max-w-3xl'), 'Desktop profile width remains max-w-3xl during inline Edit');
+      assert.ok(
+        (editCardShell.textContent || '').includes('Zero-Color OS') ||
+        Array.from(editCardShell.querySelectorAll('input, textarea')).some(
+          (el) => ((el as HTMLInputElement | HTMLTextAreaElement).value || '').includes('Zero-Color OS')
+        ),
+        'Original profile content stays visible inside editable profile card'
+      );
+      assert.ok(
+        (editMobileScrollPanel.textContent || '').includes('Zero-Color OS'),
+        'Live smartphone preview renders current profile content alongside inline editor'
+      );
+      assert.strictEqual(
+        editCardShell.querySelectorAll('[data-testid="profile-section-tabbar"]').length,
+        1,
+        'Section navigation remains mounted inside profile card during inline Edit'
+      );
+      assert.strictEqual(
+        editMobileAside.querySelectorAll('[data-testid="profile-section-tabbar"]').length,
+        1,
+        'Smartphone preview renders strictly one ProfileSectionTabBar'
+      );
+
+      // Live unsaved inline Identity edits (Name + Headline) update smartphone preview immediately
+      const setNativeInputValue = (el: HTMLInputElement, nextVal: string) => {
+        const setter = Object.getOwnPropertyDescriptor(
+          dom.window.HTMLInputElement.prototype,
+          'value'
+        )?.set;
+        setter?.call(el, nextVal);
+        el.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      };
+      const editorInputs = Array.from(editCardShell.querySelectorAll('input')) as HTMLInputElement[];
+      const nameInput = editorInputs.find((i) => i.placeholder === 'Your Full Name') || null;
+      const headlineInput =
+        editorInputs.find((i) => (i.placeholder || '').includes('Building next-gen software')) || null;
+      assert.ok(
+        nameInput,
+        `Inline identity name input must render in HeroSection (found: ${editorInputs.map((i) => i.placeholder).join(', ')})`
+      );
+      assert.ok(
+        headlineInput,
+        `Inline headline input must render in HeroSection (found: ${editorInputs.map((i) => i.placeholder).join(', ')})`
+      );
+      await React.act(async () => {
+        setNativeInputValue(nameInput!, 'Elena Vance Live');
+        setNativeInputValue(headlineInput!, 'Principal Systems Architect');
+      });
+      assert.ok(
+        (editMobileScrollPanel.textContent || '').includes('Elena Vance Live'),
+        'Unsaved inline name change immediately appears in mobile phone preview'
+      );
+      assert.ok(
+        (editMobileScrollPanel.textContent || '').includes('Principal Systems Architect'),
+        'Unsaved inline headline change immediately appears in mobile phone preview'
+      );
+
+      // Inline Theme change immediately updates smartphone preview data-theme
+      const darkThemeBtn = Array.from(editCardShell.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Dark Executive'
+      );
+      assert.ok(darkThemeBtn, 'Dark Executive theme option exists inline in HeroSection');
+      await React.act(async () => {
+        darkThemeBtn!.click();
+      });
+      assert.ok(
+        editMobileScrollPanel.querySelector('[data-theme="dark"]'),
+        'Selecting an inline profile theme updates mobile preview theme immediately'
+      );
+
+      // Inline Connection & Public Permissions control updates fieldPrivacy cleanly
+      const permsToggleBtn = Array.from(editCardShell.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').includes('Connection & Public Permissions')
+      );
+      assert.ok(permsToggleBtn, 'Inline audience/connection permissions toggle exists');
+      await React.act(async () => {
+        permsToggleBtn!.click();
+      });
+      const emailPermSelect = editCardShell.querySelector(
+        'select[aria-label="Audience permission for Email Address"]'
+      ) as HTMLSelectElement | null;
+      assert.ok(emailPermSelect, 'Email audience permission dropdown renders inline');
+
+      // Inline Background selection immediately updates outer wallpaper & smartphone preview background layer
+      const editChangeBgBtn = Array.from(editCardShell.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').includes('Change background')
+      );
+      assert.ok(editChangeBgBtn, 'Change background button renders inline inside profile card');
+      await React.act(async () => {
+        editChangeBgBtn!.click();
+      });
+      const imageTabBtn = Array.from(editCardShell.querySelectorAll('[role="tab"]')).find((b) =>
+        (b.textContent || '').includes('Image')
+      ) as HTMLButtonElement | undefined;
+      assert.ok(imageTabBtn, 'Image background tab exists inline');
+      await React.act(async () => {
+        imageTabBtn!.click();
+      });
+      const curatedImgBtn = Array.from(editCardShell.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').includes('Obsidian Architecture')
+      );
+      assert.ok(curatedImgBtn, 'Curated background image preset exists inline');
+      await React.act(async () => {
+        curatedImgBtn!.click();
+      });
+      assert.ok(
+        editMobileAside.querySelector('[data-background-mode="image"]'),
+        'Selecting a background renders wallpaper live inside smartphone preview frame'
+      );
+
+      // Inline Section Visibility Toggle (Hide & Show) updates smartphone preview immediately
+      const hideSkillsBtn = editCardShell.querySelector(
+        'button[aria-label="Hide Skills"]'
+      ) as HTMLButtonElement | null;
+      assert.ok(hideSkillsBtn, 'Hide Skills button exists inline in Skills section header');
+      await React.act(async () => {
+        hideSkillsBtn!.click();
+      });
+      assert.strictEqual(
+        editMobileScrollPanel.querySelector('[data-section="skills"]'),
+        null,
+        'Hiding a section removes it immediately from live smartphone preview'
+      );
+      const showSkillsBtn = editCardShell.querySelector(
+        'button[aria-label="Show Skills"]'
+      ) as HTMLButtonElement | null;
+      assert.ok(showSkillsBtn, 'Show Skills button appears inline when hidden');
+      await React.act(async () => {
+        showSkillsBtn!.click();
+      });
+      assert.ok(
+        editMobileScrollPanel.querySelector('[data-section="skills"]'),
+        'Unhiding a section restores it immediately inside live smartphone preview'
+      );
+
+      // Inline Section Options dropdown works
+      const aboutOptionsBtn = editCardShell.querySelector(
+        'button[aria-label="About options"]'
+      ) as HTMLButtonElement | null;
+      assert.ok(aboutOptionsBtn, 'Section options dropdown button exists inline');
+      await React.act(async () => {
+        aboutOptionsBtn!.click();
+      });
+      assert.ok(
+        Array.from(editCardShell.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Collapse section'),
+        'Section options dropdown menu renders inline actions'
+      );
+
+      // Inline Section Reorder updates section DOM order in smartphone preview immediately
+      const aboutSecBefore = editMobileScrollPanel.querySelector('[data-section="personalDetails"]');
+      const contactSecBefore = editMobileScrollPanel.querySelector('[data-section="contactInfo"]');
+      assert.ok(aboutSecBefore && contactSecBefore, 'About and Contact Info sections render in mobile preview');
+      assert.ok(
+        Boolean(aboutSecBefore.compareDocumentPosition(contactSecBefore) & 4),
+        'Initially About precedes Contact Info in mobile preview'
+      );
+      const moveAboutDownBtn = editCardShell.querySelector(
+        'button[aria-label="Move About down"]'
+      ) as HTMLButtonElement | null;
+      assert.ok(moveAboutDownBtn, 'Move About down button exists inline');
+      await React.act(async () => {
+        moveAboutDownBtn!.click();
+      });
+      const aboutSecAfter = editMobileScrollPanel.querySelector('[data-section="personalDetails"]');
+      const contactSecAfter = editMobileScrollPanel.querySelector('[data-section="contactInfo"]');
+      assert.ok(aboutSecAfter && contactSecAfter, 'Sections remain present after reorder');
+      assert.ok(
+        Boolean(contactSecAfter.compareDocumentPosition(aboutSecAfter) & 4),
+        'Moving About down immediately reorders Contact Info before About in smartphone preview'
+      );
+
+      // Inline Add Custom Section creates custom section directly inside profile card & smartphone preview
+      const addCustomSecBtn = Array.from(editCardShell.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').includes('Add Custom Section')
+      );
+      assert.ok(addCustomSecBtn, 'Add Custom Section button renders inline');
+      await React.act(async () => {
+        addCustomSecBtn!.click();
+      });
+      const customSecTitleInp = Array.from(editCardShell.querySelectorAll('input')).find((i) =>
+        (i.placeholder || '').includes('Speaking Engagements')
+      ) as HTMLInputElement | undefined;
+      assert.ok(customSecTitleInp);
+      await React.act(async () => {
+        setNativeInputValue(customSecTitleInp!, 'Keynote Talks');
+      });
+      const createCustomSecBtn = Array.from(editCardShell.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').trim() === 'Create'
+      );
+      await React.act(async () => {
+        createCustomSecBtn!.click();
+      });
+      assert.ok(
+        (editMobileScrollPanel.textContent || '').includes('Keynote Talks'),
+        'Creating an inline custom section appears immediately in smartphone preview'
+      );
+
+      // Responsive < xl Preview <-> Back to Editor switching preserves edits and URL without navigation
+      const mobilePreviewToggleBtn = container.querySelector(
+        '[data-testid="edit-mobile-preview-toggle"]'
+      ) as HTMLButtonElement | null;
+      assert.ok(mobilePreviewToggleBtn, 'Responsive Preview toggle exists in inline editing toolbar');
+      await React.act(async () => {
+        mobilePreviewToggleBtn!.click();
+      });
+      assert.strictEqual(dom.window.location.search, '?edit=true', 'Responsive preview switch must not alter URL or leave edit mode');
+      assert.ok(
+        editDesktopScreen.className.includes('hidden xl:flex'),
+        'Responsive switch hides desktop profile pane on < xl screens while keeping it mounted'
+      );
+      assert.ok(
+        !editMobileAside.className.includes('hidden xl:flex') && editMobileAside.className.includes('flex'),
+        'Responsive switch reveals smartphone preview pane on < xl screens'
+      );
+      const backToEditorBtn = editMobileAside.querySelector('button[aria-label="Back to Editor"]') as HTMLButtonElement | null;
+      assert.ok(backToEditorBtn, 'Back to Editor button exists on smartphone preview pane');
+      await React.act(async () => {
+        backToEditorBtn!.click();
+      });
+      assert.ok(
+        !editDesktopScreen.className.includes('hidden xl:flex'),
+        'Back to Editor restores inline editable profile pane'
+      );
+      assert.strictEqual(
+        (editCardShell.querySelector('input[placeholder="Your Full Name"]') as HTMLInputElement | null)?.value,
+        'Elena Vance Live',
+        'Switching between Inline Editor and Preview preserves unsaved edits'
+      );
+
+      // Exit first multi-step live-sync Edit session cleanly -> return to Preview with Smartphone Frame persistent
+      const toolbarScope = container.querySelector('[data-testid="inline-edit-toolbar"]')!;
+      const pageCancelBtn = Array.from(toolbarScope.querySelectorAll('button')).find(
         (b) => b.textContent?.trim() === 'Cancel'
       );
-      assert.ok(pageCancelBtn, 'In-page Cancel button must render');
+      assert.ok(pageCancelBtn, 'Inline editing toolbar Cancel button must render');
       await React.act(async () => {
         pageCancelBtn!.click();
       });
+      const editDiscardBtn = Array.from(toolbarScope.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Discard'
+      );
+      if (editDiscardBtn) {
+        await React.act(async () => {
+          editDiscardBtn.click();
+        });
+      }
       assert.strictEqual(dom.window.location.search, '', 'Cancel returns to clean profile URL');
-      assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 0, 'Editor unmounts on return');
+      assert.strictEqual(container.querySelectorAll('[data-testid="inline-edit-toolbar"]').length, 0, 'Inline edit toolbar closes on return');
+      assert.ok(container.querySelector('#profile-scroll-panel'), 'Desktop Preview panel remains mounted on Cancel');
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-editing'),
+        'false',
+        'Profile card exits editing mode cleanly on Cancel'
+      );
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Persistent Smartphone Frame remains mounted on return to Preview');
       assert.ok((container.textContent || '').includes('Zero-Color OS'), 'Preview restores on Cancel');
 
-      // Clicking Hero CTA Edit Profile button OR dispatching avtive_open_edit_mode also switches strictly in-page
-      const heroEditBtn = Array.from(container.querySelectorAll('button')).find(
+      // Dedicated Cancel/Discard check with fresh unsaved edit (before debounce autosave fires)
+      collections.profiles.splice(0, collections.profiles.length, clone(SAMPLE_PROFILE));
+      dom.window.localStorage.clear();
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            AppRouterContext.Provider,
+            { value: mockAppRouter },
+            React.createElement(
+              ThemeProvider,
+              null,
+              React.createElement(PublicProfileClient, {
+                key: 'cancel-discard-fresh',
+                initialProfile: clone(SAMPLE_PROFILE),
+                session: OWNER_USER,
+                isOwner: true,
+                initialIsEditing: false,
+                initialIsSharing: false,
+                userProfiles: [clone(SAMPLE_PROFILE)],
+              })
+            )
+          )
+        );
+      });
+      const freshEditBtn = container.querySelector('button[aria-label="Edit Profile"]') as HTMLButtonElement | null;
+      assert.ok(freshEditBtn);
+      await React.act(async () => {
+        freshEditBtn!.click();
+      });
+      const freshNameInp = Array.from(
+        container.querySelector('[data-testid="profile-card-shell"]')!.querySelectorAll('input')
+      ).find((i) => i.placeholder === 'Your Full Name') as HTMLInputElement | undefined;
+      assert.ok(freshNameInp);
+      React.act(() => {
+        setNativeInputValue(freshNameInp!, 'Elena Vance Discarded');
+      });
+      assert.ok(
+        (container.querySelector('#mobile-profile-scroll-panel')!.textContent || '').includes('Elena Vance Discarded'),
+        'Unsaved change reflects in smartphone frame prior to Discard'
+      );
+      const freshToolbar = container.querySelector('[data-testid="inline-edit-toolbar"]')!;
+      const freshCancelBtn = Array.from(freshToolbar.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Cancel'
+      );
+      React.act(() => {
+        freshCancelBtn!.click();
+      });
+      const freshDiscardBtn = Array.from(freshToolbar.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Discard'
+      );
+      assert.ok(freshDiscardBtn, 'Unsaved edits trigger Discard confirmation before exiting');
+      React.act(() => {
+        freshDiscardBtn!.click();
+      });
+      assert.ok(!(container.textContent || '').includes('Elena Vance Discarded'), 'Discarded unsaved name does not remain in Preview or Phone');
+      assert.ok((container.querySelector('#mobile-profile-scroll-panel')!.textContent || '').includes('Elena Vance'), 'Original profile name restored in Phone after Discard');
+
+      // Clicking Hero CTA Edit Profile button OR dispatching avtive_open_edit_mode also switches strictly inline
+      const desktopPreviewScope = container.querySelector('[aria-label="Desktop Working Screen"]')!;
+      const heroEditBtn = Array.from(desktopPreviewScope.querySelectorAll('button')).find(
         (b) => (b.textContent || '').trim() === 'Edit Profile'
       ) as HTMLButtonElement | undefined;
       assert.ok(heroEditBtn, 'Hero section Edit Profile button exists in preview');
@@ -990,40 +1480,187 @@ async function runTests() {
         heroEditBtn!.click();
       });
       assert.strictEqual(dom.window.location.search, '?edit=true', 'Hero Edit Profile updates URL query in-page');
-      assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 1, 'Hero Edit Profile opens in-page editor');
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-editing'),
+        'true',
+        'Hero Edit Profile activates inline editing on original profile card'
+      );
+      assert.ok(container.querySelector('[data-testid="mobile-view-toggle"]'), 'Header Desktop/Mobile switcher stays available during Edit');
+
+      // Save edits with Background wallpaper -> Returning to Preview keeps BOTH Smartphone Frame and Wallpaper persistent!
+      const saveEditNameInp = Array.from(
+        container.querySelector('[data-testid="profile-card-shell"]')!.querySelectorAll('input')
+      ).find((i) => i.placeholder === 'Your Full Name') as HTMLInputElement | undefined;
+      assert.ok(saveEditNameInp);
       await React.act(async () => {
-        const cancelAgainBtn = Array.from(container.querySelectorAll('button')).find(
-          (b) => b.textContent?.trim() === 'Cancel'
-        );
-        cancelAgainBtn?.click();
+        setNativeInputValue(saveEditNameInp!, 'Elena Vance Saved');
       });
-      assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 0);
+      const saveChangeBgBtn = Array.from(
+        container.querySelector('[data-testid="profile-card-shell"]')!.querySelectorAll('button')
+      ).find((b) => (b.textContent || '').includes('Change background'));
+      await React.act(async () => {
+        saveChangeBgBtn!.click();
+      });
+      const saveImgTab = Array.from(
+        container.querySelector('[data-testid="profile-card-shell"]')!.querySelectorAll('[role="tab"]')
+      ).find((b) => (b.textContent || '').includes('Image')) as HTMLButtonElement | undefined;
+      await React.act(async () => {
+        saveImgTab!.click();
+      });
+      const saveObsidianPreset = Array.from(
+        container.querySelector('[data-testid="profile-card-shell"]')!.querySelectorAll('button')
+      ).find((b) => (b.textContent || '').includes('Obsidian Architecture'));
+      await React.act(async () => {
+        saveObsidianPreset!.click();
+      });
+      const editorDoneBtn = Array.from(
+        container.querySelector('[data-testid="inline-edit-toolbar"]')!.querySelectorAll('button')
+      ).find((b) => b.textContent?.trim() === 'Done') as HTMLButtonElement | undefined;
+      assert.ok(editorDoneBtn, 'Done button exists in inline edit toolbar');
+      await React.act(async () => {
+        editorDoneBtn!.click();
+        for (let i = 0; i < 30 && dom.window.location.search !== ''; i++) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      });
+      assert.strictEqual(dom.window.location.search, '', 'Saving via Done returns to clean Preview URL');
+      assert.ok(container.querySelector('#profile-scroll-panel'), 'Desktop Preview mounts after saving edits');
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Smartphone Frame remains visible after saving edits');
+      assert.ok(container.querySelector('[data-testid="mobile-view-toggle"]'), 'Header Desktop/Mobile switcher stays visible after saving edits');
+      assert.ok(container.querySelector('[data-background-mode="image"]'), 'Selected background wallpaper stays visible after saving edits');
+      assert.ok((container.querySelector('#mobile-profile-scroll-panel')!.textContent || '').includes('Elena Vance Saved'), 'Smartphone Preview displays saved name');
+
+      // Re-open Edit via avtive_open_edit_mode & Cancel
       await React.act(async () => {
         dom.window.dispatchEvent(new dom.window.CustomEvent('avtive_open_edit_mode'));
       });
-      assert.strictEqual(dom.window.location.search, '?edit=true', 'avtive_open_edit_mode opens in-page editor without navigation');
-      assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 1);
+      assert.strictEqual(dom.window.location.search, '?edit=true', 'avtive_open_edit_mode opens inline editing without navigation');
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-editing'),
+        'true'
+      );
       await React.act(async () => {
-        const cancelThirdBtn = Array.from(container.querySelectorAll('button')).find(
+        const cancelThirdBtn = Array.from(container.querySelector('[data-testid="inline-edit-toolbar"]')!.querySelectorAll('button')).find(
           (b) => b.textContent?.trim() === 'Cancel'
         );
         cancelThirdBtn?.click();
       });
+      const discardThirdBtn = Array.from(container.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Discard'
+      );
+      if (discardThirdBtn) {
+        await React.act(async () => {
+          discardThirdBtn.click();
+        });
+      }
+      assert.strictEqual(dom.window.location.search, '', 'Exiting second Edit clears URL query cleanly');
 
-      // Switch Preview -> Share
+      // Switch Preview -> Share (keeps Smartphone Preview, Background Wallpaper & Header Desktop/Mobile Switcher mounted!)
+      await new Promise((r) => setTimeout(r, 30));
+      const occasionProfileForShare: ProfileData = {
+        ...clone(SAMPLE_PROFILE),
+        backgroundType: 'occasion',
+        activeBackgroundThemeId: 'aurora-borealis',
+      };
+      collections.profiles.splice(0, collections.profiles.length, clone(occasionProfileForShare));
+      dom.window.localStorage.clear();
+      const secondProfileForShare: ProfileData = {
+        ...clone(SAMPLE_PROFILE),
+        id: 'prof-phase2-team',
+        slug: 'phase2-team',
+        name: 'Monolith Team Pass',
+        profileName: 'Team Workspace',
+        type: 'team',
+        designation: 'Engineering Org',
+      };
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            AppRouterContext.Provider,
+            { value: mockAppRouter },
+            React.createElement(
+              ThemeProvider,
+              null,
+              React.createElement(PublicProfileClient, {
+                key: 'persistent-share-test',
+                initialProfile: clone(occasionProfileForShare),
+                session: OWNER_USER,
+                isOwner: true,
+                initialIsEditing: false,
+                initialIsSharing: false,
+                userProfiles: [clone(occasionProfileForShare), secondProfileForShare],
+              })
+            )
+          )
+        );
+      });
       const shareProfileBtn = container.querySelector('button[aria-label="Share Profile"]') as HTMLButtonElement | null;
       assert.ok(shareProfileBtn, 'Share Profile button must exist in preview header');
       await React.act(async () => {
         shareProfileBtn!.click();
-        await new Promise((r) => setTimeout(r, 30));
+        await new Promise((r) => setTimeout(r, 40));
       });
       assert.strictEqual(dom.window.location.search, '?share=true', 'Clicking Share updates URL query cleanly');
       assert.strictEqual(container.querySelectorAll('[data-testid="unified-share-workspace"]').length, 1, 'Exactly one in-page share workspace mounts');
       assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 0);
       assert.strictEqual(container.querySelector('[role="dialog"]'), null, 'No popup dialog on Share');
-      assert.ok(!(container.textContent || '').includes('Zero-Color OS'), 'Preview content must be replaced during in-page Share');
+      assert.ok(container.querySelector('[data-background-mode="occasion"]'), 'Desktop background wallpaper remains visible during Share');
+      assert.ok(container.querySelector('[data-testid="mobile-view-toggle"]'), 'Desktop/Mobile switcher stays visible during Share');
 
-      // Close Share -> Preview
+      const sharePhonePanel = container.querySelector('#mobile-profile-scroll-panel') as HTMLElement | null;
+      assert.ok(sharePhonePanel, 'Smartphone Preview stays visible alongside Share workspace');
+      assert.ok((sharePhonePanel.textContent || '').includes('elena@avtive.test'), 'Share phone preview shows default selected email');
+
+      // Toggling a Share field checkbox updates smartphone preview immediately
+      const toggleEmailSwitch = container.querySelector('button[role="switch"][aria-label="Toggle Email Address"]') as HTMLButtonElement | null;
+      assert.ok(toggleEmailSwitch, 'Email share toggle exists in UnifiedShareWorkspace');
+      await React.act(async () => {
+        toggleEmailSwitch!.click();
+      });
+      assert.ok(
+        !(sharePhonePanel.textContent || '').includes('elena@avtive.test'),
+        'Unchecking Email in Share workspace removes email from synchronized Smartphone Preview'
+      );
+
+      // Toggling Mobile / Desktop in HeaderNav during Share switches panes cleanly without resetting Share selections
+      const headerMobileToggleShare = container.querySelector('[data-testid="mobile-view-toggle"]') as HTMLButtonElement | null;
+      const headerDesktopToggleShare = container.querySelector('[data-testid="desktop-view-toggle"]') as HTMLButtonElement | null;
+      await React.act(async () => {
+        headerMobileToggleShare!.click();
+      });
+      assert.strictEqual(dom.window.location.search, '?share=true', 'Header Mobile toggle keeps user inside Share mode');
+      await React.act(async () => {
+        headerDesktopToggleShare!.click();
+      });
+      assert.strictEqual(
+        (container.querySelector('button[role="switch"][aria-label="Toggle Email Address"]'))?.getAttribute('aria-checked'),
+        'false',
+        'Switching Desktop/Mobile during Share preserves unchecked share selection'
+      );
+
+      // Switching profile inside UnifiedShareWorkspace updates synchronized Smartphone Preview immediately
+      const switchProfileBtnShare = Array.from(
+        container.querySelector('[data-testid="unified-share-workspace"]')!.querySelectorAll('div, button')
+      ).find((el) => (el.textContent || '').includes('Switch') && el.className.includes('cursor-pointer')) as HTMLElement | undefined;
+      if (switchProfileBtnShare) {
+        await React.act(async () => {
+          switchProfileBtnShare.click();
+        });
+        const teamChoiceBtn = Array.from(
+          container.querySelector('[data-testid="unified-share-workspace"]')!.querySelectorAll('button')
+        ).find((b) => (b.textContent || '').includes('Team Workspace'));
+        if (teamChoiceBtn) {
+          await React.act(async () => {
+            teamChoiceBtn.click();
+          });
+          assert.ok(
+            (container.querySelector('#mobile-profile-scroll-panel')!.textContent || '').includes('Monolith Team Pass'),
+            'Switching profile inside Share workspace immediately updates Smartphone Preview to newly selected profile'
+          );
+        }
+      }
+
+      // Close Share -> Preview (without losing phone preview or background)
       const backShareBtn = container.querySelector('button[aria-label="Back to Profile"]') as HTMLButtonElement | null;
       assert.ok(backShareBtn, 'Back button must exist inside in-page share workspace');
       await React.act(async () => {
@@ -1031,6 +1668,9 @@ async function runTests() {
       });
       assert.strictEqual(dom.window.location.search, '', 'Closing share returns to clean profile URL');
       assert.strictEqual(container.querySelectorAll('[data-testid="unified-share-workspace"]').length, 0);
+      assert.ok(container.querySelector('#profile-scroll-panel'), 'Desktop Preview restores after closing share');
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Smartphone Frame stays mounted after closing share');
+      assert.ok(container.querySelector('[data-background-mode="occasion"]'), 'Background wallpaper remains visible after closing share');
       assert.ok((container.textContent || '').includes('Zero-Color OS'), 'Preview restores after closing share');
 
       // Popstate Browser Back / Forward sync check
@@ -1038,14 +1678,210 @@ async function runTests() {
         dom.window.history.replaceState(null, '', '/profile/phase2-tester?edit=true');
         dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate'));
       });
-      assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 1, 'Popstate opens in-page edit mode');
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-editing'),
+        'true',
+        'Popstate opens inline edit mode inside original profile card'
+      );
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Smartphone Frame remains visible across popstate Edit');
       await React.act(async () => {
         dom.window.history.replaceState(null, '', '/profile/phase2-tester');
         dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate'));
       });
-      assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 0, 'Popstate exits back to preview');
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-editing'),
+        'false',
+        'Popstate exits back to preview'
+      );
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Smartphone Frame remains visible after popstate back to preview');
 
-      // Non-owner visitor Share replaces preview in-page cleanly without modal overlay
+      // Mobile view preserved & unconstrained-free across Edit <-> Desktop/Mobile & Share <-> Desktop/Mobile roundtrips
+      await React.act(async () => {
+        (container.querySelector('[data-testid="mobile-view-toggle"]') as HTMLButtonElement | null)?.click();
+      });
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-view-mode'),
+        'mobile'
+      );
+      await React.act(async () => {
+        (container.querySelector('button[aria-label="Edit Profile"]') as HTMLButtonElement | null)?.click();
+      });
+      const mobileEditSection = container.querySelector('section[aria-label="Desktop Working Screen"]')!;
+      assert.ok(
+        !mobileEditSection.className.includes('hidden xl:flex'),
+        'Mobile Edit stays visible inside working canvas on < xl viewports'
+      );
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-view-mode'),
+        'mobile'
+      );
+      const mobileEditNameInput = container
+        .querySelector('[data-testid="profile-card-shell"]')!
+        .querySelector('input[placeholder="Your Full Name"]') as HTMLInputElement | null;
+      assert.ok(mobileEditNameInput, 'Name input renders inside Mobile Edit view');
+      await React.act(async () => {
+        setNativeInputValue(mobileEditNameInput!, 'Elena Mobile Draft');
+      });
+      await React.act(async () => {
+        (container.querySelector('[data-testid="desktop-view-toggle"]') as HTMLButtonElement | null)?.click();
+      });
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-view-mode'),
+        'desktop'
+      );
+      assert.strictEqual(
+        (
+          container
+            .querySelector('[data-testid="profile-card-shell"]')!
+            .querySelector('input[placeholder="Your Full Name"]') as HTMLInputElement | null
+        )?.value,
+        'Elena Mobile Draft',
+        'Switching Mobile -> Desktop during Edit preserves unsaved draft'
+      );
+      await React.act(async () => {
+        (container.querySelector('[data-testid="mobile-view-toggle"]') as HTMLButtonElement | null)?.click();
+      });
+      assert.strictEqual(
+        (
+          container
+            .querySelector('[data-testid="profile-card-shell"]')!
+            .querySelector('input[placeholder="Your Full Name"]') as HTMLInputElement | null
+        )?.value,
+        'Elena Mobile Draft',
+        'Switching Desktop -> Mobile during Edit preserves unsaved draft inside 390px canvas'
+      );
+      await React.act(async () => {
+        const cancelMobileEditBtn = Array.from(
+          container.querySelector('[data-testid="inline-edit-toolbar"]')!.querySelectorAll('button')
+        ).find((b) => b.textContent?.trim() === 'Cancel');
+        cancelMobileEditBtn?.click();
+      });
+      await React.act(async () => {
+        const discardMobileEditBtn = Array.from(
+          container.querySelector('[data-testid="inline-edit-toolbar"]')!.querySelectorAll('button')
+        ).find((b) => b.textContent?.trim() === 'Discard');
+        discardMobileEditBtn?.click();
+      });
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-view-mode'),
+        'mobile',
+        'Exiting Edit restores selected Mobile viewport mode'
+      );
+
+      await React.act(async () => {
+        (container.querySelector('button[aria-label="Share Profile"]') as HTMLButtonElement | null)?.click();
+      });
+      const mobileShareSection = container.querySelector('section[aria-label="Desktop Working Screen"]')!;
+      const mobileShareShell = container.querySelector('[data-testid="share-card-shell"]') as HTMLElement | null;
+      assert.ok(container.querySelector('[data-testid="unified-share-workspace"]'), 'Mobile Share opens UnifiedShareWorkspace');
+      assert.ok(!mobileShareSection.className.includes('hidden xl:flex'), 'Mobile Share workspace stays visible on < xl viewports');
+      assert.strictEqual(mobileShareShell?.getAttribute('data-view-mode'), 'mobile', 'Share shell adopts mobile viewport mode');
+      assert.ok(mobileShareShell?.className.includes('max-w-[390px]'), 'Mobile Share constrains workspace to ~390px canvas');
+
+      const emailToggleInMobileShare = container.querySelector('button[role="switch"][aria-label="Toggle Email Address"]') as HTMLButtonElement | null;
+      assert.ok(emailToggleInMobileShare);
+      const initialEmailChecked = emailToggleInMobileShare!.getAttribute('aria-checked');
+      const expectedEmailChecked = initialEmailChecked === 'true' ? 'false' : 'true';
+      await React.act(async () => {
+        emailToggleInMobileShare!.click();
+      });
+      assert.strictEqual(
+        container.querySelector('button[role="switch"][aria-label="Toggle Email Address"]')?.getAttribute('aria-checked'),
+        expectedEmailChecked,
+        'Toggling field in Mobile Share updates switch state immediately'
+      );
+      const linksTabInMobileShare = Array.from(
+        container.querySelector('[data-testid="unified-share-workspace"]')!.querySelectorAll('button')
+      ).find((b) => (b.textContent || '').trim() === 'Shared Links') as HTMLButtonElement | undefined;
+      assert.ok(linksTabInMobileShare, 'Shared Links tab renders in Mobile Share');
+      await React.act(async () => {
+        linksTabInMobileShare!.click();
+      });
+      assert.ok((container.textContent || '').includes('No share links yet') || (container.textContent || '').includes('Loading shared links'), 'Shared Links content opens inside Mobile Share');
+
+      await React.act(async () => {
+        (container.querySelector('[data-testid="desktop-view-toggle"]') as HTMLButtonElement | null)?.click();
+      });
+      assert.strictEqual(container.querySelector('[data-testid="share-card-shell"]')?.getAttribute('data-view-mode'), 'desktop');
+      assert.ok(
+        Array.from(container.querySelector('[data-testid="unified-share-workspace"]')!.querySelectorAll('button'))
+          .find((b) => (b.textContent || '').trim() === 'Shared Links')?.className.includes('bg-black'),
+        'Switching Mobile -> Desktop during Share preserves active Shared Links tab'
+      );
+      await React.act(async () => {
+        (container.querySelector('[data-testid="mobile-view-toggle"]') as HTMLButtonElement | null)?.click();
+      });
+      assert.strictEqual(container.querySelector('[data-testid="share-card-shell"]')?.getAttribute('data-view-mode'), 'mobile');
+      const shareTabBackInMobile = Array.from(
+        container.querySelector('[data-testid="unified-share-workspace"]')!.querySelectorAll('button')
+      ).find((b) => (b.textContent || '').trim() === 'Share') as HTMLButtonElement | undefined;
+      await React.act(async () => {
+        shareTabBackInMobile!.click();
+      });
+      assert.strictEqual(
+        container.querySelector('button[role="switch"][aria-label="Toggle Email Address"]')?.getAttribute('aria-checked'),
+        expectedEmailChecked,
+        'Switching Share viewport preserves modified field selection'
+      );
+
+      await React.act(async () => {
+        (container.querySelector('button[aria-label="Back to Profile"]') as HTMLButtonElement | null)?.click();
+      });
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-view-mode'),
+        'mobile',
+        'Closing Share restores previously selected Mobile viewport mode'
+      );
+      await React.act(async () => {
+        (container.querySelector('[data-testid="desktop-view-toggle"]') as HTMLButtonElement | null)?.click();
+      });
+
+      // Empty avatar renders without passing "" to any <img> src across Hero, NFCCardPreview & QR modal
+      const emptyAvatarTeamOwner: ProfileData = {
+        ...clone(SAMPLE_PROFILE),
+        id: 'prof-empty-team-owner',
+        slug: 'empty-team-owner',
+        type: 'team',
+        name: 'Team Nova',
+        avatar: '',
+        teamMembers: [
+          { id: 'm1', profileId: 'member-one', name: 'Sam Lee', role: 'Lead', avatar: '', status: 'ACTIVE' }
+        ],
+      };
+      dom.window.history.replaceState(null, '', '/profile/empty-team-owner');
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            AppRouterContext.Provider,
+            { value: mockAppRouter },
+            React.createElement(
+              ThemeProvider,
+              null,
+              React.createElement(PublicProfileClient, {
+                key: 'empty-avatar-team-owner',
+                initialProfile: emptyAvatarTeamOwner,
+                session: OWNER_USER,
+                isOwner: true,
+                initialIsEditing: false,
+                initialIsSharing: false,
+                userProfiles: [emptyAvatarTeamOwner],
+              })
+            )
+          )
+        );
+      });
+      const allImgsEmptyCheck = Array.from(container.querySelectorAll('img')).map((i) => i.getAttribute('src'));
+      assert.ok(!allImgsEmptyCheck.some((s) => s === ''), 'Zero <img> elements receive empty src="" when profile/member avatars are empty');
+      const teamMobilePanel = container.querySelector('#mobile-profile-scroll-panel')!;
+      const teamDesktopPanel = container.querySelector('#profile-scroll-panel')!;
+      assert.ok(
+        Array.from(teamDesktopPanel.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit Company') &&
+        Array.from(teamMobilePanel.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit Company') &&
+        Array.from(teamMobilePanel.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Manage Team'),
+        'Team profile owner sees Edit Company, Manage Team, and Share in both Desktop and Mobile views'
+      );
+
+      // Non-owner visitor Share keeps dual-screen workspace cleanly without modal overlay
       dom.window.history.replaceState(null, '', '/profile/phase2-tester');
       await React.act(async () => {
         root.render(
@@ -1067,6 +1903,18 @@ async function runTests() {
           )
         );
       });
+      assert.strictEqual(
+        container.querySelector('[data-testid="audience-preview-switcher"]'),
+        null,
+        'Unauthenticated public visitors must NEVER see owner audience preview switcher'
+      );
+      assert.strictEqual(
+        Array.from(container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')).some(
+          (b) => (b.textContent || '').includes('Edit Profile') || (b.textContent || '').includes('Edit Company')
+        ),
+        false,
+        'Unauthenticated public visitors must NEVER see owner Edit actions in mobile preview'
+      );
       const visitorDesktopToggle = container.querySelector('[data-testid="desktop-view-toggle"]') as HTMLButtonElement | null;
       const visitorMobileToggle = container.querySelector('[data-testid="mobile-view-toggle"]') as HTMLButtonElement | null;
       assert.ok(
@@ -1086,14 +1934,34 @@ async function runTests() {
         container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-view-mode'),
         'desktop'
       );
+      await React.act(async () => {
+        visitorMobileToggle!.click();
+      });
       const visitorShareBtn = container.querySelector('button[aria-label="Share Profile"]') as HTMLButtonElement | null;
       assert.ok(visitorShareBtn, 'Visitor Share button renders in preview');
       await React.act(async () => {
         visitorShareBtn!.click();
       });
       assert.strictEqual(container.querySelectorAll('[data-testid="visitor-share-view"]').length, 1, 'Visitor share view renders in-page');
+      assert.strictEqual(
+        container.querySelector('[data-testid="share-card-shell"]')?.getAttribute('data-view-mode'),
+        'mobile',
+        'Visitor mobile Share preserves mobile viewport width'
+      );
+      assert.ok(
+        container.querySelector('[data-testid="share-card-shell"]')?.className.includes('max-w-[390px]'),
+        'Visitor mobile Share constrains container to ~390px'
+      );
       assert.strictEqual(container.querySelector('[role="dialog"]'), null, 'Visitor share must not use popup dialog');
-      assert.ok(!(container.textContent || '').includes('Zero-Color OS'), 'Visitor preview replaced during visitor share');
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Persistent Smartphone Frame remains mounted beside visitor share view');
+      await React.act(async () => {
+        (container.querySelector('button[aria-label="Back to profile"]') as HTMLButtonElement | null)?.click();
+      });
+      assert.strictEqual(
+        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-view-mode'),
+        'mobile',
+        'Closing Visitor Share returns in selected Mobile viewport mode'
+      );
 
       // Stale SSR isOwner downgrades cleanly if /api/auth/me returns { user: null } (and avoids redundant /api/profile/list fetches)
       let profileListFetchCount = 0;
@@ -1143,6 +2011,177 @@ async function runTests() {
       );
       g.fetch = prevTestFetch;
 
+      // Code Review Regressions:
+      // (1) InlineEditableSectionWrapper dropdown closes on Escape & outside mousedown
+      // (2) "Clear & hide" resets section local dirty draft
+      // (3) Editing contact profile.email preserves owner state across /api/auth/me visibility re-checks
+      {
+        dom.window.history.replaceState(null, '', '/profile/phase2-tester?edit=true');
+        await React.act(async () => {
+          root.render(
+            React.createElement(
+              AppRouterContext.Provider,
+              { value: mockAppRouter },
+              React.createElement(
+                ThemeProvider,
+                null,
+                React.createElement(PublicProfileClient, {
+                  key: 'review-regressions',
+                  initialProfile: clone(SAMPLE_PROFILE),
+                  session: OWNER_USER,
+                  isOwner: true,
+                  initialIsEditing: true,
+                  initialIsSharing: false,
+                  userProfiles: [clone(SAMPLE_PROFILE)],
+                })
+              )
+            )
+          );
+        });
+        await React.act(async () => {
+          await new Promise((r) => setTimeout(r, 30));
+        });
+
+        const regressionPanel = container.querySelector('#profile-scroll-panel') as HTMLElement;
+        const aboutOptionsBtn = regressionPanel.querySelector('button[aria-label="About options"]') as HTMLButtonElement | null;
+        assert.ok(aboutOptionsBtn, 'About section options button exists');
+        await React.act(async () => {
+          aboutOptionsBtn!.click();
+        });
+        assert.ok(
+          Array.from(regressionPanel.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Collapse section'),
+          'Section dropdown menu opens on trigger click'
+        );
+        await React.act(async () => {
+          dom.window.document.body.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }));
+        });
+        assert.strictEqual(
+          Array.from(regressionPanel.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Collapse section'),
+          false,
+          'Section dropdown menu closes on outside mousedown'
+        );
+        await React.act(async () => {
+          aboutOptionsBtn!.click();
+        });
+        await React.act(async () => {
+          dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+        assert.strictEqual(
+          Array.from(regressionPanel.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Collapse section'),
+          false,
+          'Section dropdown menu closes on Escape'
+        );
+
+        const aboutTextarea = regressionPanel.querySelector(
+          'textarea[placeholder="Write your background, experience, accomplishments, or philosophy..."]'
+        ) as HTMLTextAreaElement | null;
+        assert.ok(aboutTextarea, 'About textarea renders in inline edit mode');
+        const setNativeTextareaValue = (el: HTMLTextAreaElement, nextVal: string) => {
+          const setter = Object.getOwnPropertyDescriptor(
+            dom.window.HTMLTextAreaElement.prototype,
+            'value'
+          )?.set;
+          setter?.call(el, nextVal);
+          el.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+        };
+        await React.act(async () => {
+          setNativeTextareaValue(aboutTextarea!, 'Unsaved dirty bio draft');
+        });
+        assert.strictEqual(aboutTextarea!.value, 'Unsaved dirty bio draft');
+        const removeAboutBtn = regressionPanel.querySelector('button[aria-label="Remove About section"]') as HTMLButtonElement | null;
+        assert.ok(removeAboutBtn, 'Remove About button exists');
+        await React.act(async () => {
+          removeAboutBtn!.click();
+        });
+        const confirmRemoveAboutBtn = Array.from(regressionPanel.querySelectorAll('button')).find(
+          (b) => (b.textContent || '').trim() === 'Remove'
+        ) as HTMLButtonElement | undefined;
+        assert.ok(confirmRemoveAboutBtn, 'Inline Clear & hide confirmation renders');
+        await React.act(async () => {
+          confirmRemoveAboutBtn!.click();
+        });
+        const resetAboutTextarea = regressionPanel.querySelector(
+          'textarea[placeholder="Write your background, experience, accomplishments, or philosophy..."]'
+        ) as HTMLTextAreaElement | null;
+        assert.strictEqual(
+          resetAboutTextarea?.value,
+          '',
+          'Clear & hide resets section local dirty draft cleanly'
+        );
+
+        const contactEmailInput = regressionPanel.querySelector(
+          'input[placeholder="email@example.com"]'
+        ) as HTMLInputElement | null;
+        assert.ok(contactEmailInput, 'Contact email input renders in inline edit mode');
+        await React.act(async () => {
+          setNativeInputValue(contactEmailInput!, 'changed-contact@avtive.test');
+        });
+        const prevVisibilityDesc = Object.getOwnPropertyDescriptor(dom.window.document, 'visibilityState');
+        Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true });
+        await React.act(async () => {
+          dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+          await new Promise((r) => setTimeout(r, 30));
+        });
+        if (prevVisibilityDesc) {
+          Object.defineProperty(dom.window.document, 'visibilityState', prevVisibilityDesc);
+        }
+        assert.strictEqual(
+          container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-editing'),
+          'true',
+          'Editing contact email must not invalidate owner session across visibility re-check'
+        );
+
+        // (4) ExchangeContactModal handles whitespace avatar & non-JSON 502 error inline without alert()
+        let modalAlertCalled = false;
+        const prevGlobalAlert = (g as any).alert;
+        (g as any).alert = () => { modalAlertCalled = true; };
+        g.fetch = async (input: any, init?: any) => {
+          const urlStr = typeof input === 'string' ? input : input?.url || '';
+          if (urlStr.includes('/api/profile/connect')) {
+            return new Response('<!DOCTYPE html><html><body>Bad Gateway</body></html>', {
+              status: 502,
+              headers: { 'Content-Type': 'text/html' },
+            });
+          }
+          return prevTestFetch(input, init);
+        };
+        try {
+          await React.act(async () => {
+            root.render(
+              React.createElement(ExchangeContactModal, {
+                isOpen: true,
+                onClose: () => { },
+                profile: { ...clone(SAMPLE_PROFILE), avatar: '   ' },
+              })
+            );
+          });
+          assert.strictEqual(
+            container.querySelectorAll('img').length,
+            0,
+            'ExchangeContactModal falls back to initials instead of rendering empty/whitespace avatar <img>'
+          );
+          const modalNameInput = container.querySelector('input[placeholder="Your Full Name *"]') as HTMLInputElement;
+          const modalEmailInput = container.querySelector('input[placeholder="Your Email Address *"]') as HTMLInputElement;
+          const modalForm = container.querySelector('form') as HTMLFormElement;
+          await React.act(async () => {
+            setNativeInputValue(modalNameInput, 'Alex Visitor');
+            setNativeInputValue(modalEmailInput, 'alex@visitor.test');
+          });
+          await React.act(async () => {
+            modalForm.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+            await new Promise((r) => setTimeout(r, 30));
+          });
+          assert.strictEqual(modalAlertCalled, false, 'ExchangeContactModal never falls back to window.alert');
+          assert.ok(
+            (container.querySelector('[role="alert"]')?.textContent || '').includes('A server error occurred'),
+            'ExchangeContactModal displays inline server error message for non-JSON error pages'
+          );
+        } finally {
+          (g as any).alert = prevGlobalAlert;
+          g.fetch = prevTestFetch;
+        }
+      }
+
       await React.act(async () => {
         root.unmount();
       });
@@ -1160,6 +2199,18 @@ async function runTests() {
       g.fetch = prevFetch;
       g.IS_REACT_ACT_ENVIRONMENT = prevAct;
     }
+  });
+
+  await test('POST /api/auth/register returns 400 JSON for invalid JSON payloads instead of 500', async () => {
+    const req = new NextRequest('http://localhost:3000/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json',
+    });
+    const res = await registerPOST(req);
+    assert.strictEqual(res.status, 400);
+    const data = await res.json();
+    assert.strictEqual(data.error, 'Invalid request payload.');
   });
 
   console.log(`\n✓ Phase 2 Test Suite complete: ${passed} passed, 0 failed.\n`);

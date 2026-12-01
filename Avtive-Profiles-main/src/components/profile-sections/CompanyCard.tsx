@@ -49,13 +49,23 @@ export function CompanyCard({
   const isDirty = JSON.stringify(companyDraft) !== JSON.stringify(snapshot);
 
   const lastProfileIdRef = React.useRef(profile?.id);
+  const wasEditingRef = React.useRef(isEditing);
   React.useEffect(() => {
     const isProfileSwitch = profile?.id !== lastProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasEditingRef.current && !isEditing;
+    wasEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastProfileIdRef.current = profile?.id;
       const next = getInitialInfo();
-      setCompanyDraft(next);
-      setSnapshot(next);
+      if (isProfileSwitch || exitedEdit || JSON.stringify(next) !== JSON.stringify(snapshot)) {
+        setCompanyDraft(next);
+        setSnapshot(next);
+      }
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(undefined);
+      }
       return;
     }
 
@@ -66,7 +76,16 @@ export function CompanyCard({
         setSnapshot(incoming);
       }
     }
-  }, [profile?.id, companyInfo, profile?.company, isDirty, snapshot]);
+  }, [isEditing, profile?.id, companyInfo, profile?.company, isDirty, snapshot]);
+
+  const syncCompanyDraft = (updates: Partial<CompanyInfo>) => {
+    const next = { ...companyDraft, ...updates };
+    setCompanyDraft(next);
+    onUpdateField?.('companyInfo', next);
+    if ('name' in updates) {
+      onUpdateField?.('company', next.name || '');
+    }
+  };
 
   const handleSave = async () => {
     setSaveStatus('saving');
@@ -152,7 +171,7 @@ export function CompanyCard({
               <FormLabel required>Company Name</FormLabel>
               <FormInput
                 value={companyDraft.name || ''}
-                onChange={(val) => setCompanyDraft((prev) => ({ ...prev, name: val }))}
+                onChange={(val) => syncCompanyDraft({ name: val })}
                 placeholder="e.g. Avtive Technologies Inc."
               />
             </div>
@@ -160,7 +179,7 @@ export function CompanyCard({
               <FormLabel>Tagline / Motto</FormLabel>
               <FormInput
                 value={companyDraft.tagline || ''}
-                onChange={(val) => setCompanyDraft((prev) => ({ ...prev, tagline: val }))}
+                onChange={(val) => syncCompanyDraft({ tagline: val })}
                 placeholder="e.g. Next-Generation Identity Cloud"
               />
             </div>
@@ -168,7 +187,7 @@ export function CompanyCard({
               <FormLabel>Industry</FormLabel>
               <FormInput
                 value={companyDraft.industry || ''}
-                onChange={(val) => setCompanyDraft((prev) => ({ ...prev, industry: val }))}
+                onChange={(val) => syncCompanyDraft({ industry: val })}
                 placeholder="e.g. Software · Enterprise SaaS"
               />
             </div>
@@ -177,7 +196,7 @@ export function CompanyCard({
               <FormInput
                 type="url"
                 value={companyDraft.website || ''}
-                onChange={(val) => setCompanyDraft((prev) => ({ ...prev, website: val }))}
+                onChange={(val) => syncCompanyDraft({ website: val })}
                 placeholder="e.g. https://company.com"
               />
             </div>
@@ -185,7 +204,7 @@ export function CompanyCard({
               <FormLabel>Headquarters / Location</FormLabel>
               <FormInput
                 value={companyDraft.location || ''}
-                onChange={(val) => setCompanyDraft((prev) => ({ ...prev, location: val }))}
+                onChange={(val) => syncCompanyDraft({ location: val })}
                 placeholder="e.g. San Francisco, California / Global Remote"
               />
             </div>

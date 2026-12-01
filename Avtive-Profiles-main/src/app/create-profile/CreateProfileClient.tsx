@@ -2,12 +2,12 @@
 
 import React, { useState, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { 
-  ArrowLeft, 
-  Loader2, 
-  AlertCircle, 
-  Check, 
-  Camera, 
+import {
+  ArrowLeft,
+  Loader2,
+  AlertCircle,
+  Check,
+  Camera,
   ArrowRight,
   User,
   Users,
@@ -26,9 +26,10 @@ import {
 } from 'lucide-react';
 import { ProfileTheme, UserSession, ProfileType, ProfileData } from '@/types/profile';
 import { uploadImageToStorage } from '@/lib/imageCompression';
+import { DEFAULT_AVATAR } from '@/lib/defaultImages';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
-import { PhonePreview } from '@/components/card/PhonePreview';
 import { AvtiveDigitalCard } from '@/components/card/AvtiveDigitalCard';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 
 interface CreateProfileClientProps {
   user: UserSession;
@@ -43,7 +44,7 @@ const PRESET_AVATARS = [
 ];
 
 const SUGGESTED_SKILLS = [
-  'React', 'Next.js', 'TypeScript', 'Node.js', 'Tailwind CSS', 
+  'React', 'Next.js', 'TypeScript', 'Node.js', 'Tailwind CSS',
   'MongoDB', 'UI/UX Design', 'Python', 'GraphQL', 'AWS', 'Product Strategy'
 ];
 
@@ -99,7 +100,7 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
   const [theme, setTheme] = useState<ProfileTheme>('editorial');
   const [avatar, setAvatar] = useState('');
 
-  const [activeMobileViewTab, setActiveMobileViewTab] = useState<'form' | 'preview'>('form');
+  const [activeMobileViewTab, setActiveMobileViewTab] = useState<'form' | 'preview'>('preview');
   const [isLoading, setIsLoading] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -237,10 +238,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
         })
       });
 
-      const data = await res.json();
+      const { data } = await safeParseJsonResponse<{ profile?: ProfileData; error?: string }>(res);
 
-      if (!res.ok || !data.profile) {
-        setErrorMessage(data.error || 'Failed to create profile.');
+      if (!res.ok || !data?.profile) {
+        setErrorMessage(resolveApiErrorMessage(res, data, 'Failed to create profile.'));
         setIsLoading(false);
         return;
       }
@@ -254,7 +255,7 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
         localStorage.setItem(`avtive_profile_${createdProfile.id}`, JSON.stringify(createdProfile));
         localStorage.setItem('avtive_last_saved_profile', JSON.stringify(createdProfile));
         window.dispatchEvent(new CustomEvent('avtive_profile_updated', { detail: createdProfile }));
-      } catch {}
+      } catch { }
 
       // Navigate directly to the newly created profile view
       router.push(`/profile/${targetSlug}`);
@@ -345,11 +346,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div
                 onClick={() => setProfileType('individual')}
-                className={`p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
-                  profileType === 'individual'
-                    ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white shadow-md ring-1 ring-black/20 dark:ring-white/25'
-                    : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 shadow-xs'
-                }`}
+                className={`p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${profileType === 'individual'
+                  ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white shadow-md ring-1 ring-black/20 dark:ring-white/25'
+                  : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 shadow-xs'
+                  }`}
               >
                 <div>
                   <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-900 dark:text-white mb-3">
@@ -361,11 +361,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
                   </p>
                 </div>
                 <div className="pt-3 mt-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end">
-                  <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${
-                    profileType === 'individual'
-                      ? 'border-black bg-black text-white dark:border-white dark:bg-white dark:text-black'
-                      : 'border-zinc-300 dark:border-zinc-700'
-                  }`}>
+                  <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${profileType === 'individual'
+                    ? 'border-black bg-black text-white dark:border-white dark:bg-white dark:text-black'
+                    : 'border-zinc-300 dark:border-zinc-700'
+                    }`}>
                     {profileType === 'individual' && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                   </div>
                 </div>
@@ -373,11 +372,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
 
               <div
                 onClick={() => setProfileType('team')}
-                className={`p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
-                  profileType === 'team'
-                    ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white shadow-md ring-1 ring-black/20 dark:ring-white/25'
-                    : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 shadow-xs'
-                }`}
+                className={`p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${profileType === 'team'
+                  ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white shadow-md ring-1 ring-black/20 dark:ring-white/25'
+                  : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 shadow-xs'
+                  }`}
               >
                 <div>
                   <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-900 dark:text-white mb-3">
@@ -389,11 +387,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
                   </p>
                 </div>
                 <div className="pt-3 mt-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end">
-                  <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${
-                    profileType === 'team'
-                      ? 'border-black bg-black text-white dark:border-white dark:bg-white dark:text-black'
-                      : 'border-zinc-300 dark:border-zinc-700'
-                  }`}>
+                  <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${profileType === 'team'
+                    ? 'border-black bg-black text-white dark:border-white dark:bg-white dark:text-black'
+                    : 'border-zinc-300 dark:border-zinc-700'
+                    }`}>
                     {profileType === 'team' && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                   </div>
                 </div>
@@ -413,11 +410,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
                   <div
                     key={th.id}
                     onClick={() => setTheme(th.id)}
-                    className={`p-4 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
-                      isSelected
-                        ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white shadow-md ring-1 ring-black/20 dark:ring-white/25'
-                        : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
-                    }`}
+                    className={`p-4 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${isSelected
+                      ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white shadow-md ring-1 ring-black/20 dark:ring-white/25'
+                      : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                      }`}
                   >
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
@@ -427,11 +423,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
                       <p className="text-[11px] text-zinc-500 dark:text-zinc-400 pr-2">{th.description}</p>
                     </div>
 
-                    <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
-                      isSelected
-                        ? 'border-black bg-black text-white dark:border-white dark:bg-white dark:text-black'
-                        : 'border-zinc-300 dark:border-zinc-700'
-                    }`}>
+                    <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${isSelected
+                      ? 'border-black bg-black text-white dark:border-white dark:bg-white dark:text-black'
+                      : 'border-zinc-300 dark:border-zinc-700'
+                      }`}>
                       {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                     </div>
                   </div>
@@ -484,9 +479,8 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
                       key={idx}
                       type="button"
                       onClick={() => setAvatar(presetUrl)}
-                      className={`w-8 h-8 rounded-full overflow-hidden border transition-all cursor-pointer ${
-                        avatar === presetUrl ? 'ring-2 ring-black dark:ring-white border-white' : 'border-transparent opacity-70 hover:opacity-100'
-                      }`}
+                      className={`w-8 h-8 rounded-full overflow-hidden border transition-all cursor-pointer ${avatar === presetUrl ? 'ring-2 ring-black dark:ring-white border-white' : 'border-transparent opacity-70 hover:opacity-100'
+                        }`}
                     >
                       <img src={presetUrl} alt={`Preset ${idx + 1}`} className="w-full h-full object-cover" />
                     </button>
@@ -640,7 +634,7 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
               <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                 Core Skills &amp; Competencies
               </label>
-              
+
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -722,11 +716,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
           <button
             type="button"
             onClick={() => setActiveMobileViewTab('form')}
-            className={`min-h-[44px] px-3.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center ${
-              activeMobileViewTab === 'form'
-                ? 'bg-white dark:bg-[#1E293B] text-slate-900 dark:text-white shadow-2xs'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
+            className={`min-h-[44px] px-3.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center ${activeMobileViewTab === 'form'
+              ? 'bg-white dark:bg-[#1E293B] text-slate-900 dark:text-white shadow-2xs'
+              : 'text-slate-500 dark:text-slate-400'
+              }`}
           >
             <Edit3 className="w-3.5 h-3.5 inline mr-1" />
             <span>Setup</span>
@@ -734,11 +727,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
           <button
             type="button"
             onClick={() => setActiveMobileViewTab('preview')}
-            className={`min-h-[44px] px-3.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center ${
-              activeMobileViewTab === 'preview'
-                ? 'bg-black text-white dark:bg-white dark:text-black shadow-2xs'
-                : 'text-zinc-500 dark:text-zinc-400'
-            }`}
+            className={`min-h-[44px] px-3.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center ${activeMobileViewTab === 'preview'
+              ? 'bg-black text-white dark:bg-white dark:text-black shadow-2xs'
+              : 'text-zinc-500 dark:text-zinc-400'
+              }`}
           >
             <Eye className="w-3.5 h-3.5 inline mr-1" />
             <span>Live Pass</span>
@@ -758,17 +750,17 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
             canEdit={false}
             isEditing={false}
             isConnected={false}
-            onOpenEdit={() => {}}
-            onCancelEdit={() => {}}
-            onSaveEdits={async () => {}}
-            onSaveContact={() => {}}
-            onOpenShare={() => {}}
-            onOpenConnect={() => {}}
-            onOpenQRModal={() => {}}
-            onOpenResumeModal={() => {}}
-            onSelectProject={() => {}}
-            onSelectTeamMember={() => {}}
-            onViewCompany={() => {}}
+            onOpenEdit={() => { }}
+            onCancelEdit={() => { }}
+            onSaveEdits={async () => { }}
+            onSaveContact={() => { }}
+            onOpenShare={() => { }}
+            onOpenConnect={() => { }}
+            onOpenQRModal={() => { }}
+            onOpenResumeModal={() => { }}
+            onSelectProject={() => { }}
+            onSelectTeamMember={() => { }}
+            onViewCompany={() => { }}
             isDark={false}
             viewMode="standard"
           />
@@ -787,11 +779,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
               <div className="space-y-2">
                 <div
                   onClick={() => setProfileType('individual')}
-                  className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                    profileType === 'individual'
-                      ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white text-zinc-950 dark:text-white'
-                      : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800'
-                  }`}
+                  className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${profileType === 'individual'
+                    ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white text-zinc-950 dark:text-white'
+                    : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800'
+                    }`}
                 >
                   <div className="flex items-center gap-2.5">
                     <User className="w-4 h-4 text-zinc-900 dark:text-white" />
@@ -805,11 +796,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
 
                 <div
                   onClick={() => setProfileType('team')}
-                  className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                    profileType === 'team'
-                      ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white text-zinc-950 dark:text-white'
-                      : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800'
-                  }`}
+                  className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${profileType === 'team'
+                    ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white text-zinc-950 dark:text-white'
+                    : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800'
+                    }`}
                 >
                   <div className="flex items-center gap-2.5">
                     <Users className="w-4 h-4 text-zinc-900 dark:text-white" />
@@ -832,11 +822,10 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
                       key={th.id}
                       type="button"
                       onClick={() => setTheme(th.id)}
-                      className={`min-h-[44px] p-2 rounded-xl border text-left cursor-pointer transition-all ${
-                        theme === th.id
-                          ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white'
-                          : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800'
-                      }`}
+                      className={`min-h-[44px] p-2 rounded-xl border text-left cursor-pointer transition-all ${theme === th.id
+                        ? 'bg-zinc-100 dark:bg-zinc-900 border-black dark:border-white'
+                        : 'bg-white dark:bg-[#111111] border-zinc-200 dark:border-zinc-800'
+                        }`}
                     >
                       <div className="text-xs font-bold text-zinc-950 dark:text-white">{th.label}</div>
                       <div className="text-[9px] text-zinc-500 dark:text-zinc-400 truncate">{th.id}</div>
@@ -856,7 +845,7 @@ export function CreateProfileClient({ user }: CreateProfileClientProps) {
                   className="relative group cursor-pointer w-12 h-12 rounded-full overflow-hidden border-2 border-zinc-900 dark:border-white shrink-0"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <img src={avatar} alt="Avatar" className="w-full h-full object-cover" />
+                  <img src={avatar && avatar.trim() ? avatar : DEFAULT_AVATAR} alt="Avatar" className="w-full h-full object-cover" />
                   <div className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                     <Camera className="w-3.5 h-3.5 text-white" />
                   </div>

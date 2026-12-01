@@ -118,3 +118,68 @@ export function resolveReturnUrlForExistingUser(
     return userProfileUrl;
   }
 }
+
+/**
+ * Safely parse a Fetch Response body as JSON without throwing SyntaxError
+ * when a server or proxy returns an HTML or plain-text error page.
+ */
+export async function safeParseJsonResponse<T = Record<string, any>>(
+  res: { text: () => Promise<string>; headers?: { get: (name: string) => string | null } }
+): Promise<{ data: T | null; isJson: boolean; rawText: string }> {
+  let rawText = '';
+  try {
+    rawText = await res.text();
+  } catch {
+    return { data: null, isJson: false, rawText: '' };
+  }
+
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { data: null, isJson: false, rawText };
+  }
+
+  const contentType = res.headers?.get?.('content-type')?.toLowerCase() ?? '';
+  const looksLikeJson =
+    contentType.includes('application/json') ||
+    contentType.includes('+json') ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[');
+
+  if (!looksLikeJson) {
+    return { data: null, isJson: false, rawText };
+  }
+
+  try {
+    const parsed = JSON.parse(trimmed) as T;
+    return { data: parsed, isJson: true, rawText };
+  } catch {
+    return { data: null, isJson: false, rawText };
+  }
+}
+
+/**
+ * Build a user-facing error message from an API response, handling HTML/non-JSON
+ * 404/5xx error pages gracefully without misleading "Network error" copy.
+ */
+export function resolveApiErrorMessage(
+  res: { status: number },
+  data: { error?: unknown } | null | undefined,
+  fallback: string,
+  overrides?: Partial<Record<number, string>>
+): string {
+  if (data && typeof data.error === 'string' && data.error.trim()) {
+    return data.error;
+  }
+  const override = overrides?.[res.status];
+  if (override) {
+    return override;
+  }
+  if (res.status === 404) {
+    return 'Requested service endpoint was not found (404). Please refresh the page or restart the server.';
+  }
+  if (res.status >= 500) {
+    return 'A server error occurred. Please try again in a few moments.';
+  }
+  return fallback;
+}
+

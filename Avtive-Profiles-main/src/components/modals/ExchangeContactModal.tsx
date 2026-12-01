@@ -5,6 +5,7 @@ import confetti from 'canvas-confetti';
 import { X, Send, User, Mail, Phone, Building2, CheckCircle2 } from 'lucide-react';
 import { ProfileData, UserSession } from '@/types/profile';
 import { getThemeConfig } from '@/components/ui/themeStyles';
+import { safeParseJsonResponse, resolveApiErrorMessage } from '@/lib/utils';
 
 interface ExchangeContactModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export function ExchangeContactModal({
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const theme = getThemeConfig(profile.theme || 'editorial');
 
   if (!isOpen) return null;
@@ -36,6 +38,7 @@ export function ExchangeContactModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setErrorMessage(null);
 
     try {
       const res = await fetch('/api/profile/connect', {
@@ -47,9 +50,11 @@ export function ExchangeContactModal({
         })
       });
 
+      const { data } = await safeParseJsonResponse(res);
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || 'Failed to exchange contact details.');
+        throw new Error(
+          resolveApiErrorMessage(res, data, 'Failed to exchange contact details.')
+        );
       }
 
       setSubmitted(true);
@@ -57,17 +62,17 @@ export function ExchangeContactModal({
         const confettiColors = profile.theme === 'elegant'
           ? ['#B88746', '#E5B869', '#FAF7F2']
           : profile.theme === 'modern'
-          ? ['#10B981', '#34D399', '#071511']
-          : profile.theme === 'minimal'
-          ? ['#111111', '#555555', '#FFFFFF']
-          : ['#B88746', '#E5B869', '#FAF7F2'];
+            ? ['#10B981', '#34D399', '#071511']
+            : profile.theme === 'minimal'
+              ? ['#111111', '#555555', '#FFFFFF']
+              : ['#B88746', '#E5B869', '#FAF7F2'];
         confetti({
           particleCount: 60,
           spread: 70,
           origin: { y: 0.6 },
           colors: confettiColors
         });
-      } catch (e) {}
+      } catch (e) { }
 
       if (onSuccess) onSuccess();
 
@@ -77,11 +82,14 @@ export function ExchangeContactModal({
       }, 2500);
     } catch (err: any) {
       console.error(err);
-      alert(err.message || 'Failed to share details. Please try again.');
+      setErrorMessage(err?.message || 'Failed to share details. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  const rawAvatar = profile.avatar || (profile as any).logoUrl;
+  const avatarUrl = typeof rawAvatar === 'string' ? rawAvatar.trim() : '';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200 text-left overflow-y-auto">
@@ -89,10 +97,10 @@ export function ExchangeContactModal({
         {/* Header with Avatar */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            {profile.sharingSettings?.photo !== false && (profile.avatar || (profile as any).logoUrl) ? (
+            {profile.sharingSettings?.photo !== false && avatarUrl ? (
               <div className={`w-8 h-8 rounded-full overflow-hidden border ${theme.cardBorder} shrink-0`}>
                 <img
-                  src={profile.avatar || (profile as any).logoUrl}
+                  src={avatarUrl}
                   alt={profile.name}
                   onError={(e) => {
                     if (!e.currentTarget.dataset.fallbackApplied) {
@@ -141,6 +149,15 @@ export function ExchangeContactModal({
             <p className={`text-xs ${theme.textSecondary}`}>
               Leave your details to establish a direct connection with {profile.name}.
             </p>
+
+            {errorMessage && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-500"
+              >
+                {errorMessage}
+              </div>
+            )}
 
             <div className="space-y-2">
               <div className="relative">

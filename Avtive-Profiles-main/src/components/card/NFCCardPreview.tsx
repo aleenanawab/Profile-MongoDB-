@@ -15,6 +15,7 @@ import {
 import { ProfileData } from '@/types/profile';
 import { ThemeConfig, getThemeConfig } from '@/components/ui/themeStyles';
 import { generateCardPdf } from '@/lib/cardPdfGenerator';
+import { DEFAULT_AVATAR } from '@/lib/defaultImages';
 
 interface NFCCardPreviewProps {
   profile: ProfileData;
@@ -43,6 +44,10 @@ export function NFCCardPreview({
 
   const companyName = profile.company || profile.companyInfo?.name || 'Avtive';
   const companyId = profile.companyId || 'avtive-company';
+  const avatarSrc =
+    (typeof profile.avatar === 'string' && profile.avatar.trim()) ||
+    (typeof (profile as any).logoUrl === 'string' && (profile as any).logoUrl.trim()) ||
+    DEFAULT_AVATAR;
 
   useEffect(() => {
     const profileUrl = typeof window !== 'undefined' ? window.location.href : 'https://www.avtive.app';
@@ -123,8 +128,14 @@ export function NFCCardPreview({
             <div className="flex items-center justify-between z-10 my-auto">
               <div className={`w-11 h-11 @md:w-14 @md:h-14 rounded-xl @md:rounded-2xl overflow-hidden shadow-md border-2 ${theme.cardBorder} ${theme.cardBg} shrink-0`}>
                 <img
-                  src={profile.avatar}
-                  alt={profile.name}
+                  src={avatarSrc}
+                  alt={profile.name || 'Profile Photo'}
+                  onError={(e) => {
+                    if (!e.currentTarget.dataset.fallbackApplied) {
+                      e.currentTarget.dataset.fallbackApplied = '1';
+                      e.currentTarget.src = DEFAULT_AVATAR;
+                    }
+                  }}
                   className="w-full h-full object-cover"
                 />
               </div>
@@ -234,14 +245,29 @@ export function NFCCardPreview({
           </button>
         </div>
 
-        {/* Flip to QR */}
-        <button
-          onClick={() => setIsFlipped(!isFlipped)}
-          className={`w-full flex items-center justify-center gap-1.5 min-h-[36px] py-2 px-3 rounded-xl border border-slate-200 dark:border-white/10 ${theme.subCardBg} text-[11px] font-semibold ${theme.textSecondary} hover:${theme.textPrimary} transition-all active:scale-95 cursor-pointer`}
-        >
-          <RotateCw className="w-3 h-3 shrink-0" />
-          <span>{isFlipped ? 'Show Front of Card' : 'Flip to View QR Code'}</span>
-        </button>
+        {/* Flip to QR & Open Fullscreen QR */}
+        <div className={`grid ${onOpenQRModal ? 'grid-cols-2' : 'grid-cols-1'} gap-2 w-full`}>
+          <button
+            type="button"
+            onClick={() => setIsFlipped(!isFlipped)}
+            className={`w-full flex items-center justify-center gap-1.5 min-h-[36px] py-2 px-3 rounded-xl border border-slate-200 dark:border-white/10 ${theme.subCardBg} text-[11px] font-semibold ${theme.textSecondary} hover:${theme.textPrimary} transition-all active:scale-95 cursor-pointer`}
+          >
+            <RotateCw className="w-3 h-3 shrink-0" />
+            <span className="truncate">{isFlipped ? 'Show Front' : 'Flip Card'}</span>
+          </button>
+
+          {onOpenQRModal && (
+            <button
+              type="button"
+              onClick={onOpenQRModal}
+              aria-label="Open QR Code"
+              className={`w-full flex items-center justify-center gap-1.5 min-h-[36px] py-2 px-3 rounded-xl border border-slate-200 dark:border-white/10 ${theme.subCardBg} text-[11px] font-semibold ${theme.textSecondary} hover:${theme.textPrimary} transition-all active:scale-95 cursor-pointer`}
+            >
+              <QrCode className="w-3 h-3 shrink-0" />
+              <span className="truncate">Open QR</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

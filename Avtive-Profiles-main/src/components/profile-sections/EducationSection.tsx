@@ -33,13 +33,23 @@ export function EducationSection({
   const isDirty = JSON.stringify(educationDraft) !== JSON.stringify(snapshot);
 
   const lastProfileIdRef = React.useRef(profile.id);
+  const wasEditingRef = React.useRef(isEditing);
   React.useEffect(() => {
     const isProfileSwitch = profile.id !== lastProfileIdRef.current;
-    if (isProfileSwitch) {
+    const exitedEdit = wasEditingRef.current && !isEditing;
+    wasEditingRef.current = isEditing;
+
+    if (isProfileSwitch || exitedEdit || !isEditing) {
       lastProfileIdRef.current = profile.id;
       const next = profile.education || [];
-      setEducationDraft(next);
-      setSnapshot(next);
+      if (isProfileSwitch || exitedEdit || JSON.stringify(next) !== JSON.stringify(snapshot)) {
+        setEducationDraft(next);
+        setSnapshot(next);
+      }
+      if (isProfileSwitch || exitedEdit) {
+        setSaveStatus('idle');
+        setErrorMessage(undefined);
+      }
       return;
     }
 
@@ -50,7 +60,7 @@ export function EducationSection({
         setSnapshot(incoming);
       }
     }
-  }, [profile.id, profile.education, isDirty, snapshot]);
+  }, [isEditing, profile.id, profile.education, isDirty, snapshot]);
 
   const handleSave = async () => {
     setSaveStatus('saving');

@@ -10,6 +10,7 @@ export interface VisitorPublicShareViewProps {
   profile: ProfileData;
   onClose: () => void;
   onCopySuccess?: () => void;
+  viewMode?: 'desktop' | 'mobile';
 }
 
 /**
@@ -20,6 +21,7 @@ export function VisitorPublicShareView({
   profile,
   onClose,
   onCopySuccess,
+  viewMode = 'desktop',
 }: VisitorPublicShareViewProps) {
   const [copied, setCopied] = useState(false);
   const [qrUrl, setQrUrl] = useState('');
@@ -59,18 +61,20 @@ export function VisitorPublicShareView({
     await handleCopy();
   };
 
+  const isMobileView = viewMode === 'mobile';
+
   return (
     <div
       data-testid="visitor-share-view"
-      className="w-full flex-1 min-h-0 overflow-y-auto overscroll-contain bg-zinc-50 dark:bg-black text-zinc-950 dark:text-white animate-in fade-in duration-150"
+      className={`w-full ${isMobileView ? 'min-h-0' : 'flex-1 min-h-0 overflow-y-auto overscroll-contain'} bg-zinc-50 dark:bg-black text-zinc-950 dark:text-white animate-in fade-in duration-150`}
     >
-      <div className="w-full max-w-xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-6">
+      <div className="w-full max-w-xl mx-auto px-3.5 @md:px-6 py-4 @md:py-8 space-y-5 @md:space-y-6">
         {/* In-page Workspace Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800 pb-4">
+        <div className="flex items-center justify-between gap-2.5 border-b border-zinc-200 dark:border-zinc-800 pb-3.5 @md:pb-4">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-900 dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[38px] px-2.5 @md:px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-900 dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
             aria-label="Back to profile"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -78,7 +82,7 @@ export function VisitorPublicShareView({
           </button>
 
           <div className="text-center min-w-0">
-            <h1 className="text-base sm:text-lg font-bold tracking-tight truncate">
+            <h1 className="text-sm @md:text-lg font-bold tracking-tight truncate">
               Share {profile.name}
             </h1>
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -86,36 +90,36 @@ export function VisitorPublicShareView({
             </p>
           </div>
 
-          <div className="w-[72px] shrink-0" aria-hidden="true" />
+          <div className="w-10 @md:w-[72px] shrink-0" aria-hidden="true" />
         </div>
 
         {/* Main Card */}
-        <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] p-6 sm:p-8 space-y-6 text-center shadow-2xs">
-          <div className="p-4 rounded-2xl bg-white border border-zinc-200 inline-block">
+        <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] p-4 @md:p-8 space-y-5 @md:space-y-6 text-center shadow-2xs">
+          <div className="p-3.5 @md:p-4 rounded-2xl bg-white border border-zinc-200 inline-block">
             {qrUrl ? (
-              <img src={qrUrl} alt="Public Profile QR" className="w-44 h-44 rounded-lg" />
+              <img src={qrUrl} alt="Public Profile QR" className="w-40 h-40 @md:w-44 @md:h-44 rounded-lg" />
             ) : (
-              <div className="w-44 h-44 flex items-center justify-center">
+              <div className="w-40 h-40 @md:w-44 @md:h-44 flex items-center justify-center">
                 <QrCode className="w-8 h-8 text-zinc-400 animate-pulse" />
               </div>
             )}
           </div>
 
-          <div className="p-2 pl-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 text-left">
+          <div className="p-2 pl-3 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 text-left">
             <span className="text-xs font-mono text-zinc-800 dark:text-zinc-200 truncate">
               {publicUrl}
             </span>
             <button
               type="button"
               onClick={handleCopy}
-              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-black text-white dark:bg-white dark:text-black text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-black text-white dark:bg-white dark:text-black text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 @md:grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={handleNativeShare}

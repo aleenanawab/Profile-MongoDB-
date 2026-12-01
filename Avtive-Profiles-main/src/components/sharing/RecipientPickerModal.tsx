@@ -341,17 +341,17 @@ export function RecipientPickerModal({
   return (
     <div className="flex flex-col" data-testid="recipient-picker-panel">
       {/* Sub-header */}
-      <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-3 shrink-0">
+      <div className="px-3.5 @md:px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-3 shrink-0">
         <button
           type="button"
           onClick={onBack}
-          className="w-9 h-9 rounded-full border border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer"
+          className="w-9 h-9 rounded-full border border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer shrink-0"
           aria-label="Back to Share"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white truncate">
+          <h3 className="text-sm @md:text-base font-bold text-zinc-950 dark:text-white truncate">
             Share with
           </h3>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -361,7 +361,7 @@ export function RecipientPickerModal({
       </div>
 
       {/* Search & Active Tag Filters (only shows tags with >= 1 contact) */}
-      <div className="px-4 sm:px-5 pt-3.5 pb-3 space-y-2.5 border-b border-zinc-200/80 dark:border-zinc-800 shrink-0">
+      <div className="px-3.5 @md:px-5 pt-3.5 pb-3 space-y-2.5 border-b border-zinc-200/80 dark:border-zinc-800 shrink-0">
         <div className="relative">
           <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
@@ -398,7 +398,7 @@ export function RecipientPickerModal({
       </div>
 
       {/* Contact Tags Management & Contact List */}
-      <div className="px-4 sm:px-5 py-4 space-y-4">
+      <div className="px-3.5 @md:px-5 py-4 space-y-4">
         {tagFeedback && (
           <div
             role="status"
@@ -827,7 +827,7 @@ export function RecipientPickerModal({
       </div>
 
       {/* Footer Done Bar */}
-      <div className="px-4 sm:px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] shrink-0">
+      <div className="px-3.5 @md:px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] shrink-0">
         <button
           type="button"
           onClick={handleApply}

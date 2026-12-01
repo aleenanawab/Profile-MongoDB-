@@ -229,8 +229,14 @@ export async function exchangeGoogleAuthCode(
     throw new Error(`Google token exchange failed (${res.status}): ${errorBody || res.statusText}`);
   }
 
-  const data = await res.json();
-  if (!data.id_token) {
+  const text = await res.text().catch(() => '');
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    throw new Error(`Google token exchange returned invalid JSON (${res.status}).`);
+  }
+  if (!data?.id_token) {
     throw new Error('Google token exchange response did not contain an id_token.');
   }
 

@@ -12,11 +12,12 @@ import {
 } from '@/types/profile';
 import { HeaderNav } from '@/components/layout/HeaderNav';
 import { DualScreenWorkspace } from '@/components/layout/DualScreenWorkspace';
+import { OwnerBottomNav } from '@/components/layout/OwnerBottomNav';
 import { AvtiveDigitalCard } from '@/components/card/AvtiveDigitalCard';
 import { getThemeConfig } from '@/components/ui/themeStyles';
 import { UnifiedShareWorkspace } from '@/components/sharing/UnifiedShareWorkspace';
 import { VisitorPublicShareView } from '@/components/sharing/VisitorPublicShareView';
-import { sanitizeProfileForShare, sanitizeProfileForAudience, ProfileAudienceMode } from '@/lib/sharing/sanitize';
+import { sanitizeProfileForShare } from '@/lib/sharing/sanitize';
 import { getPresetFieldsForProfile } from '@/lib/sharing/presets';
 import { ExchangeContactModal } from '@/components/modals/ExchangeContactModal';
 import { QRFullscreenModal } from '@/components/modals/QRFullscreenModal';
@@ -39,11 +40,13 @@ import {
 } from '@/lib/profileScreenMode';
 import { SharePresetKey } from '@/types/sharing';
 import { safeParseJsonResponse } from '@/lib/utils';
+import { sanitizeProfileForAudience, ProfileAudience } from '@/lib/privacy/audience';
 
 export interface PublicProfileClientProps {
   initialProfile: ProfileData;
   session: UserSession | null;
   isOwner: boolean;
+  isConnected?: boolean;
   initialIsEditing?: boolean;
   initialIsSharing?: boolean;
   userProfiles?: ProfileData[];
@@ -53,6 +56,7 @@ export function PublicProfileClient({
   initialProfile,
   session,
   isOwner,
+  isConnected = false,
   initialIsEditing = false,
   initialIsSharing = false,
   userProfiles = []
@@ -63,6 +67,7 @@ export function PublicProfileClient({
         initialProfile={initialProfile}
         session={session}
         isOwner={isOwner}
+        isConnected={isConnected}
         initialIsEditing={initialIsEditing}
         initialIsSharing={initialIsSharing}
         userProfiles={userProfiles}
@@ -75,6 +80,7 @@ function PublicProfileClientInner({
   initialProfile,
   session,
   isOwner,
+  isConnected = false,
   initialIsEditing = false,
   initialIsSharing = false,
   userProfiles = []
@@ -103,8 +109,8 @@ function PublicProfileClientInner({
   const isEditing = screenMode === 'edit' && effectiveIsOwner;
   const isSharing = screenMode === 'share';
   const [previewViewMode, setPreviewViewMode] = useState<'desktop' | 'mobile'>('desktop');
-  const [audiencePreview, setAudiencePreview] = useState<ProfileAudienceMode>('owner');
-  const [visitorIsConnected, setVisitorIsConnected] = useState(false);
+  const [audiencePreview, setAudiencePreview] = useState<ProfileAudience>('owner');
+  const [visitorIsConnected, setVisitorIsConnected] = useState(Boolean(isConnected));
   const [updatedProfilesById, setUpdatedProfilesById] = useState<Record<string, ProfileData>>({});
   // Two independent sliders for Preview Sections Navigation:
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -712,7 +718,7 @@ function PublicProfileClientInner({
   // Check whether an authenticated non-owner visitor is already connected to this profile
   useEffect(() => {
     if (effectiveIsOwner || !currentUser?.id || !profile.id) {
-      setVisitorIsConnected(false);
+      setVisitorIsConnected(Boolean(isConnected));
       return;
     }
     let active = true;
@@ -729,7 +735,7 @@ function PublicProfileClientInner({
     return () => {
       active = false;
     };
-  }, [effectiveIsOwner, currentUser?.id, profile.id]);
+  }, [effectiveIsOwner, currentUser?.id, profile.id, isConnected]);
 
   const handleToggleTheme = () => {
     toggleDarkMode();
@@ -1120,6 +1126,12 @@ function PublicProfileClientInner({
       sharingSettings: isEditing
         ? liveProfile.sharingSettings || base.sharingSettings
         : base.sharingSettings,
+      connectionSettings: isEditing
+        ? liveProfile.connectionSettings ?? base.connectionSettings
+        : base.connectionSettings,
+      fieldPrivacy: isEditing
+        ? liveProfile.fieldPrivacy ?? base.fieldPrivacy
+        : base.fieldPrivacy,
       sectionOrder: isEditing
         ? liveProfile.sectionOrder || base.sectionOrder
         : base.sectionOrder,
@@ -1188,7 +1200,7 @@ function PublicProfileClientInner({
   }, [effectiveIsOwner, cardProfile, selectedShareBaseProfile, activeShareFields]);
 
   const isPreviewMode = screenMode === 'preview';
-  const effectiveAudience: ProfileAudienceMode = effectiveIsOwner ? audiencePreview : 'public';
+  const effectiveAudience: ProfileAudience = effectiveIsOwner ? audiencePreview : 'public';
   const previewProfile = useMemo<ProfileData>(() => {
     return sanitizeProfileForAudience(cardProfile, effectiveAudience);
   }, [cardProfile, effectiveAudience]);
@@ -1306,6 +1318,7 @@ function PublicProfileClientInner({
               profile={phoneProfile}
               userProfiles={ownerProfiles}
               canEdit={phoneCanEdit}
+              livePreviewOnly={isEditing}
               isEditing={false}
               onPreviewBackgroundTheme={isEditing ? setPreviewBackgroundTheme : undefined}
               isConnected={phoneIsConnected}
@@ -1769,6 +1782,7 @@ function PublicProfileClientInner({
           isOpen={isQRModalOpen}
           onClose={() => setIsQRModalOpen(false)}
           profile={activeModalProfile}
+          isOwner={effectiveIsOwner}
         />
       )}
 
@@ -1788,6 +1802,11 @@ function PublicProfileClientInner({
           onClose={() => setSelectedProject(null)}
           project={selectedProject}
           profile={activeModalProfile}
+        />
+      )}
+      {!isEditing && Boolean(effectiveIsOwner || currentUser) && (
+        <OwnerBottomNav
+          profileHref={`/profile/${profile.slug || profile.id}`}
         />
       )}
     </div>

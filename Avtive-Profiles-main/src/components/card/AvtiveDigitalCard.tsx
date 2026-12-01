@@ -32,7 +32,8 @@ import {
   DynamicSection,
   normalizeProfileType
 } from '@/types/profile';
-import { getCanonicalSectionOrder, normalizeSectionKey, isCanonicalSectionVisible } from '@/lib/sections';
+import { getCanonicalSectionOrder, normalizeSectionKey, isCanonicalSectionVisible, toggleCanonicalSectionVisibility } from '@/lib/sections';
+import { VisibilityEyeButton } from '@/components/ui/VisibilityEyeButton';
 import { HeroSection } from '@/components/profile-sections/HeroSection';
 import { AboutSection } from '@/components/profile-sections/AboutSection';
 import { SkillsSection, ServicesSection, SkillsServicesSection } from '@/components/profile-sections/SkillsServicesSection';
@@ -141,6 +142,7 @@ interface AvtiveDigitalCardProps {
   isMobileSectionsOpen?: boolean;
   onToggleDesktopSections?: () => void;
   isDesktopSectionsOpen?: boolean;
+  livePreviewOnly?: boolean;
 }
 
 export function AvtiveDigitalCard({
@@ -183,8 +185,10 @@ export function AvtiveDigitalCard({
   onToggleMobileSections,
   isMobileSectionsOpen = false,
   onToggleDesktopSections,
-  isDesktopSectionsOpen = false
+  isDesktopSectionsOpen = false,
+  livePreviewOnly = false
 }: AvtiveDigitalCardProps) {
+  const effectiveSectionCanEdit = canEdit && !livePreviewOnly;
   const {
     updateField,
     updateProfilePartial,
@@ -289,7 +293,7 @@ export function AvtiveDigitalCard({
   };
 
   const isSectionVisible = (rawKey: string): boolean => {
-    if (isEditing) return true;
+    if (isEditing || effectiveSectionCanEdit) return true;
     return isOwnerVisibleSetting(rawKey);
   };
 
@@ -538,7 +542,7 @@ export function AvtiveDigitalCard({
           }}
           theme={theme}
           isEditing={isEditing}
-          canEdit={canEdit}
+          canEdit={effectiveSectionCanEdit}
         />
 
         {/* ========================================================================= */}
@@ -559,7 +563,7 @@ export function AvtiveDigitalCard({
                     profile={activeProfile}
                     onViewCompany={onViewCompany ? () => onViewCompany(activeProfile.companyId || 'avtive-company') : undefined}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -577,7 +581,7 @@ export function AvtiveDigitalCard({
                     profile={activeProfile}
                     onSelectTeamMember={onSelectTeamMember}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -593,7 +597,7 @@ export function AvtiveDigitalCard({
                     key={`about-${sectionResetNonces.personalDetails || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     onSelectSection={onSelectSection}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -609,7 +613,7 @@ export function AvtiveDigitalCard({
                     key={`contact-${sectionResetNonces.contactInfo || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     onSelectSection={onSelectSection}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -626,7 +630,7 @@ export function AvtiveDigitalCard({
                     key={`custom-fields-${sectionResetNonces.customFields || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     onSelectSection={onSelectSection}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -641,7 +645,7 @@ export function AvtiveDigitalCard({
                     key={`skills-${sectionResetNonces.skills || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     onSelectSection={onSelectSection}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -656,7 +660,7 @@ export function AvtiveDigitalCard({
                     key={`services-${sectionResetNonces.services || 0}`}
                     profile={activeProfile}
                     isEditing={isEditing}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     onSelectSection={onSelectSection}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -672,7 +676,7 @@ export function AvtiveDigitalCard({
                     key={`experience-${sectionResetNonces.experience || 0}`}
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -687,7 +691,7 @@ export function AvtiveDigitalCard({
                     key={`education-${sectionResetNonces.education || 0}`}
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -703,7 +707,7 @@ export function AvtiveDigitalCard({
                     profile={activeProfile}
                     onSelectProject={onSelectProject}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -718,7 +722,7 @@ export function AvtiveDigitalCard({
                     key={`certifications-${sectionResetNonces.certifications || 0}`}
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -733,7 +737,7 @@ export function AvtiveDigitalCard({
                     key={`languages-${sectionResetNonces.languages || 0}`}
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -748,7 +752,7 @@ export function AvtiveDigitalCard({
                     key="featured"
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -764,7 +768,7 @@ export function AvtiveDigitalCard({
                     key="volunteer"
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -779,7 +783,7 @@ export function AvtiveDigitalCard({
                     key={`recommendations-${sectionResetNonces.recommendations || 0}`}
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -795,7 +799,7 @@ export function AvtiveDigitalCard({
                     key="honorsAwards"
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -810,7 +814,7 @@ export function AvtiveDigitalCard({
                     key="publications"
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -825,7 +829,7 @@ export function AvtiveDigitalCard({
                     key="patents"
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -840,7 +844,7 @@ export function AvtiveDigitalCard({
                     key="courses"
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -855,7 +859,7 @@ export function AvtiveDigitalCard({
                     key="testScores"
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -870,7 +874,7 @@ export function AvtiveDigitalCard({
                     key="organizations"
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -885,7 +889,7 @@ export function AvtiveDigitalCard({
                     key="interests"
                     profile={activeProfile}
                     theme={theme}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -900,7 +904,7 @@ export function AvtiveDigitalCard({
                   <SocialLinksSection
                     key={`socials-${sectionResetNonces.socialLinks || 0}`}
                     profile={activeProfile}
-                    canEdit={canEdit}
+                    canEdit={effectiveSectionCanEdit}
                     isEditing={isEditing}
                     onUpdateField={handleFieldUpdate}
                     onSavePartial={handleSavePartial}
@@ -1009,7 +1013,7 @@ export function AvtiveDigitalCard({
                   const fieldId = sectionKey.replace('custom-field-', '');
                   const customField = (activeProfile.customFields || []).find((f) => f.id === fieldId || `custom-field-${f.id}` === sectionKey);
                   if (customField) {
-                    if (!isSectionVisible(sectionKey) || customField.visible === false) return null;
+                    if (!isSectionVisible(sectionKey) || (!effectiveSectionCanEdit && !isEditing && customField.visible === false)) return null;
                     const val = customField.value || (customField as any).content || '';
                     const title = customField.label || (customField as any).title || 'Custom Field';
                     const isLink = customField.type === 'link' || val.startsWith('http://') || val.startsWith('https://');
@@ -1019,11 +1023,11 @@ export function AvtiveDigitalCard({
                     return (
                       <div
                         key={sectionKey}
-                        onClick={() => canEdit && onSelectSection?.('customFields', customField.id)}
-                        className={`relative group/cf ${isMobilePreview ? 'px-4' : 'px-4 @md:px-6 @2xl:px-8'} py-5 ${theme.cardBg} border-t ${theme.divider} transition-colors space-y-2.5 ${canEdit && onSelectSection ? 'cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-900/60' : ''
+                        onClick={() => effectiveSectionCanEdit && onSelectSection?.('customFields', customField.id)}
+                        className={`relative group/cf ${isMobilePreview ? 'px-4' : 'px-4 @md:px-6 @2xl:px-8'} py-5 ${theme.cardBg} border-t ${theme.divider} transition-colors space-y-2.5 ${effectiveSectionCanEdit && onSelectSection ? 'cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-900/60' : ''
                           }`}
                       >
-                        {canEdit && onSelectSection && (
+                        {effectiveSectionCanEdit && onSelectSection && (
                           <div className="absolute top-4 right-6 opacity-0 group-hover/cf:opacity-100 transition-opacity">
                             <span className="bg-black text-white dark:bg-white dark:text-black text-[10px] font-semibold px-2 py-0.5 rounded-full shadow flex items-center gap-1">
                               <Tag className="w-2.5 h-2.5" />
@@ -1047,7 +1051,7 @@ export function AvtiveDigitalCard({
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(e) => {
-                                if (canEdit && onSelectSection) {
+                                if (effectiveSectionCanEdit && onSelectSection) {
                                   e.preventDefault();
                                   onSelectSection('customFields', customField.id);
                                 }
@@ -1060,7 +1064,7 @@ export function AvtiveDigitalCard({
                             <a
                               href={`mailto:${val.replace(/^mailto:/, '')}`}
                               onClick={(e) => {
-                                if (canEdit && onSelectSection) {
+                                if (effectiveSectionCanEdit && onSelectSection) {
                                   e.preventDefault();
                                   onSelectSection('customFields', customField.id);
                                 }
@@ -1073,7 +1077,7 @@ export function AvtiveDigitalCard({
                             <a
                               href={`tel:${val.replace(/[^0-9+]/g, '')}`}
                               onClick={(e) => {
-                                if (canEdit && onSelectSection) {
+                                if (effectiveSectionCanEdit && onSelectSection) {
                                   e.preventDefault();
                                   onSelectSection('customFields', customField.id);
                                 }
@@ -1093,7 +1097,7 @@ export function AvtiveDigitalCard({
 
                 const dynamicSection = (activeProfile.dynamicSections || []).find((s) => s.key === sectionKey || s.id === sectionKey);
                 if (dynamicSection) {
-                  if (!isEditing && (!isSectionVisible(sectionKey) || dynamicSection.visible === false)) return null;
+                  if (!isEditing && (!isSectionVisible(sectionKey) || (!effectiveSectionCanEdit && dynamicSection.visible === false))) return null;
                   return (
                     <div key={dynamicSection.id || dynamicSection.key} className={`${isMobilePreview ? 'px-4' : 'px-4 @md:px-6 @2xl:px-8'} py-5 ${theme.cardBg} border-t ${theme.divider} transition-colors`}>
                       {isEditing ? (
@@ -1415,23 +1419,129 @@ export function AvtiveDigitalCard({
             );
           }
 
+          const handleToggleSectionEye = (rawKey: string, canonicalKey: string) => {
+            if (rawKey.startsWith('custom-field-')) {
+              const fieldId = rawKey.replace('custom-field-', '');
+              const cfList = activeProfile.customFields || [];
+              const target = cfList.find((f) => f.id === fieldId || `custom-field-${f.id}` === rawKey);
+              if (target) {
+                const nextFields = cfList.map((f) =>
+                  f.id === target.id ? { ...f, visible: f.visible === false ? true : false } : f
+                );
+                void handleSavePartial({ customFields: nextFields });
+                return;
+              }
+            }
+
+            const dynTarget = (activeProfile.dynamicSections || []).find(
+              (s) => s.key === rawKey || s.id === rawKey || s.key === canonicalKey
+            );
+            if (dynTarget) {
+              const nextDynamic = (activeProfile.dynamicSections || []).map((s) =>
+                s.id === dynTarget.id ? { ...s, visible: s.visible === false ? true : false } : s
+              );
+              setDynamicSections(nextDynamic);
+              void handleSavePartial({ dynamicSections: nextDynamic });
+              return;
+            }
+
+            const currentlyVisible = isCanonicalSectionVisible(visibility, sharing, canonicalKey);
+            const { nextVisibility, nextSharingPatch } = toggleCanonicalSectionVisibility(
+              { ...visibility, [canonicalKey]: currentlyVisible, [rawKey]: currentlyVisible },
+              canonicalKey
+            );
+            void handleSavePartial({
+              sectionVisibility: nextVisibility,
+              sharingSettings: {
+                ...sharing,
+                ...nextSharingPatch
+              }
+            });
+          };
+
+          const SECTION_DISPLAY_LABELS: Record<string, string> = {
+            personalDetails: 'About',
+            contactInfo: 'Contact',
+            customFields: 'Custom Fields',
+            skills: 'Skills',
+            services: 'Services',
+            projects: 'Portfolio',
+            experience: 'Experience',
+            education: 'Education',
+            certifications: 'Certifications',
+            volunteer: 'Volunteer',
+            honorsAwards: 'Honors & Awards',
+            publications: 'Publications',
+            patents: 'Patents',
+            courses: 'Courses',
+            testScores: 'Test Scores',
+            organizations: 'Organizations',
+            languages: 'Languages',
+            recommendations: 'Recommendations',
+            interests: 'Interests',
+            featured: 'Featured',
+            socialLinks: 'Social Links',
+            virtualCard: 'Virtual Card',
+            resume: 'Resume',
+            companyInfo: 'Company',
+            teamMembers: 'Team'
+          };
+
           return (
             <div className={`flex flex-col min-w-0 border-t ${theme.divider} divide-y ${theme.divider}`}>
               {renderableItems.map((item) => {
                 const aliases = extraAliases[item.canonicalKey] || [];
                 const primaryAlias = aliases[0] || (item.sectionKey !== item.canonicalKey ? item.canonicalKey : undefined);
+                const isCustomFieldSection = item.sectionKey.startsWith('custom-field-');
+                const matchedDynamic = (activeProfile.dynamicSections || []).find(
+                  (d) => d.id === item.sectionKey || d.id === item.canonicalKey
+                );
+                const isSectionCurrentlyVisible = isCustomFieldSection
+                  ? (() => {
+                      const fieldId = item.sectionKey.replace('custom-field-', '');
+                      const cf = (activeProfile.customFields || []).find(
+                        (f) => f.id === fieldId || `custom-field-${f.id}` === item.sectionKey
+                      );
+                      return (cf ? cf.visible !== false : true) && visibility[item.sectionKey] !== false;
+                    })()
+                  : matchedDynamic
+                    ? matchedDynamic.visible !== false && isCanonicalSectionVisible(visibility, sharing, item.canonicalKey)
+                    : isCanonicalSectionVisible(visibility, sharing, item.canonicalKey);
+                const sectionFriendlyLabel =
+                  matchedDynamic?.title || SECTION_DISPLAY_LABELS[item.canonicalKey] || item.canonicalKey;
+                const showVisibilityEye = effectiveSectionCanEdit && !isEditing && item.canonicalKey !== 'backgrounds';
+
                 return (
                   <div
                     key={item.sectionKey}
                     id={`section-${item.canonicalKey}`}
                     data-section={item.canonicalKey}
-                    className="scroll-mt-16 relative"
+                    className={`scroll-mt-16 relative ${
+                      showVisibilityEye && !isSectionCurrentlyVisible
+                        ? 'opacity-65 bg-amber-500/[0.03]'
+                        : ''
+                    }`}
                   >
                     {primaryAlias && primaryAlias !== item.canonicalKey && (
                       <div id={`section-${primaryAlias}`} className="absolute -top-16" />
                     )}
                     {item.sectionKey !== item.canonicalKey && (
                       <div id={`section-${item.sectionKey}`} className="absolute -top-16" />
+                    )}
+                    {showVisibilityEye && (
+                      <div
+                        className={`flex items-center justify-between gap-2 px-4 @md:px-6 @2xl:px-8 pt-2.5 pb-0.5 ${theme.cardBg}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className={`text-[10px] font-mono uppercase tracking-wider ${theme.textMuted}`}>
+                          {sectionFriendlyLabel}
+                        </span>
+                        <VisibilityEyeButton
+                          visible={isSectionCurrentlyVisible}
+                          label={`${sectionFriendlyLabel} section`}
+                          onToggle={() => handleToggleSectionEye(item.sectionKey, item.canonicalKey)}
+                        />
+                      </div>
                     )}
                     {item.content}
                   </div>

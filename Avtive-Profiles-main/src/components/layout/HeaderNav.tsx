@@ -46,6 +46,7 @@ interface HeaderNavProps {
   session?: UserSession | null;
   onLogout?: () => void;
   theme?: ThemeConfig;
+  isMobilePreview?: boolean;
   onToggleSections?: () => void;
   onSectionsMouseEnter?: () => void;
   onSectionsMouseLeave?: () => void;
@@ -72,6 +73,7 @@ export function HeaderNav({
   session,
   onLogout,
   theme = getThemeConfig(currentProfile.theme || 'editorial'),
+  isMobilePreview = false,
   onToggleSections,
   onSectionsMouseEnter,
   onSectionsMouseLeave
@@ -84,52 +86,56 @@ export function HeaderNav({
   );
 
   return (
-    <header className={`sticky top-0 z-40 w-full overflow-x-clip pt-[max(0rem,env(safe-area-inset-top))] backdrop-blur-md ${theme.headerBg} border-b ${theme.divider} transition-colors shadow-2xs`}>
-      <div className="max-w-6xl mx-auto px-2 sm:px-4 lg:px-6 py-2 flex items-center justify-between gap-1.5 sm:gap-2.5 min-w-0">
+    <header className={`sticky top-0 z-40 w-full @container overflow-x-clip pt-[max(0rem,env(safe-area-inset-top))] backdrop-blur-md ${theme.headerBg} border-b ${theme.divider} transition-colors shadow-2xs`}>
+      <div className="max-w-6xl mx-auto px-2.5 sm:px-4 lg:px-6 py-2 flex items-center justify-between gap-1.5 sm:gap-2.5 min-w-0">
         {/* Left: Avtive Brand */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
 
           <Link
             href="/"
-            className="flex items-center gap-2 group cursor-pointer shrink-0 min-h-[44px]"
+            className="flex items-center gap-1.5 sm:gap-2 group cursor-pointer shrink-0 min-h-[40px] sm:min-h-[44px]"
             title="Avtive Digital Identity"
           >
             <div className="h-8 flex items-center">
               <img
                 src="/images/avtive-symbol.png"
                 alt="Avtive Logo"
-                className="h-7 w-auto object-contain"
+                className="h-6 sm:h-7 w-auto object-contain"
               />
             </div>
-            <div className="text-left hidden sm:block">
+            <div className={`text-left ${isMobilePreview ? 'hidden @[355px]:block' : 'hidden sm:block'}`}>
               <div className="flex items-center gap-1.5">
-                <span className={`font-bold text-sm ${theme.accentText} tracking-tight`}>
+                <span className={`font-bold text-xs sm:text-sm ${theme.accentText} tracking-tight`}>
                   Avtive
                 </span>
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${theme.badgeBg} ${theme.badgeText} font-bold font-mono leading-none`}>
-                  Official
-                </span>
+                {!isMobilePreview && (
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${theme.badgeBg} ${theme.badgeText} font-bold font-mono leading-none`}>
+                    Official
+                  </span>
+                )}
               </div>
-              <p className={`text-[10px] ${theme.textMuted} font-medium leading-tight hidden md:block`}>
-                Digital Identity Platform
-              </p>
+              {!isMobilePreview && (
+                <p className={`text-[10px] ${theme.textMuted} font-medium leading-tight hidden md:block`}>
+                  Digital Identity Platform
+                </p>
+              )}
             </div>
           </Link>
         </div>
 
         {/* Center: Navigation Options (Only shown in Preview mode when profile has both Individual and Team profiles) */}
         {hasTeamOrCompany && onSelectProfileType && !isEditing && !isSharing && (
-          <div className={`hidden sm:flex items-center p-0.5 sm:p-1 rounded-2xl ${theme.cardBg} border ${theme.cardBorder} text-xs shrink-0`}>
+          <div className={`${isMobilePreview ? 'flex' : 'hidden sm:flex'} items-center p-0.5 sm:p-1 rounded-xl sm:rounded-2xl ${theme.cardBg} border ${theme.cardBorder} text-[11px] sm:text-xs shrink-0`}>
             {/* 1. Individual */}
             <button
               type="button"
               onClick={onOpenMyCard}
-              className={`flex items-center gap-1 px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-xl font-bold transition-all cursor-pointer ${profileType === 'individual'
+              className={`flex items-center gap-1 ${isMobilePreview ? 'px-2 py-1 min-h-[32px]' : 'px-2.5 sm:px-3 py-1.5 min-h-[36px]'} rounded-lg sm:rounded-xl font-bold transition-all cursor-pointer ${profileType === 'individual'
                 ? `${theme.btnPrimary} shadow-xs`
                 : `${theme.textMuted} hover:${theme.textPrimary}`
                 }`}
             >
-              <CreditCard className="w-3.5 h-3.5 shrink-0" />
+              <CreditCard className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span>Individual</span>
             </button>
 
@@ -137,12 +143,12 @@ export function HeaderNav({
             <button
               type="button"
               onClick={() => onSelectProfileType('team', 'team')}
-              className={`flex items-center gap-1 px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-xl font-bold transition-all cursor-pointer ${profileType === 'team'
+              className={`flex items-center gap-1 ${isMobilePreview ? 'px-2 py-1 min-h-[32px]' : 'px-2.5 sm:px-3 py-1.5 min-h-[36px]'} rounded-lg sm:rounded-xl font-bold transition-all cursor-pointer ${profileType === 'team'
                 ? `${theme.btnPrimary} shadow-xs`
                 : `${theme.textMuted} hover:${theme.textPrimary}`
                 }`}
             >
-              <Users className="w-3.5 h-3.5 shrink-0" />
+              <Users className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span>Team</span>
             </button>
           </div>

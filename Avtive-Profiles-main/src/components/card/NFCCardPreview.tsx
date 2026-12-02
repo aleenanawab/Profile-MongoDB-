@@ -149,25 +149,29 @@ export function NFCCardPreview({
             </div>
 
             {/* Bottom: Cardholder Name, Company Name with Distinct Brand Color, Location */}
-            <div className="flex items-end justify-between z-10">
-              <div className="min-w-0 pr-2">
-                <p className={`text-xs @md:text-sm font-bold ${theme.textPrimary} tracking-tight truncate`}>
+            <div className="flex items-end justify-between gap-2 z-10 min-w-0">
+              <div className="min-w-0 flex-1">
+                <p className={`text-xs @md:text-sm font-bold ${theme.textPrimary} tracking-tight break-words leading-tight`}>
                   {profile.name}
                 </p>
-                <div className="flex items-center gap-1 @md:gap-1.5 mt-0.5">
+                <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 mt-0.5">
                   <span
                     onClick={(e) => {
                       e.stopPropagation();
                       if (onViewCompany) onViewCompany(companyId);
                     }}
-                    className={`text-[10px] @md:text-xs font-bold ${theme.accentText} hover:underline cursor-pointer truncate max-w-[120px] @md:max-w-none`}
+                    className={`text-[10px] @md:text-xs font-bold ${theme.accentText} hover:underline cursor-pointer break-words`}
                   >
                     {companyName}
                   </span>
-                  <span className={`text-[9px] @md:text-[10px] ${theme.textMuted}`}>•</span>
-                  <span className={`text-[9px] @md:text-[10px] ${theme.textSecondary} truncate`}>
-                    {profile.location}
-                  </span>
+                  {profile.location && (
+                    <>
+                      <span className={`text-[9px] @md:text-[10px] ${theme.textMuted}`}>•</span>
+                      <span className={`text-[9px] @md:text-[10px] ${theme.textSecondary} break-words`}>
+                        {profile.location}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -182,9 +186,9 @@ export function NFCCardPreview({
           {/* ========================================================================= */}
           <div className={`absolute inset-0 w-full h-full rounded-[20px] @md:rounded-[24px] ${theme.cardBg} ${theme.textPrimary} p-3.5 @md:p-5 flex flex-col items-center justify-between backface-hidden rotate-y-180 shadow-xl border ${theme.cardBorder} overflow-hidden transition-colors text-center`}>
             {/* Top brand header */}
-            <div className={`w-full flex items-center justify-between text-[9px] @md:text-[10px] ${theme.textMuted} font-mono`}>
-              <span className={`font-bold tracking-wider ${theme.accentText}`}>AVTIVE SAAS CARD</span>
-              <span className="truncate max-w-[100px]">{companyName}</span>
+            <div className={`w-full flex items-center justify-between gap-2 text-[9px] @md:text-[10px] ${theme.textMuted} font-mono min-w-0`}>
+              <span className={`font-bold tracking-wider shrink-0 ${theme.accentText}`}>AVTIVE SAAS CARD</span>
+              <span className="break-words text-right min-w-0">{companyName}</span>
             </div>
 
             {/* Center: Real QR Code */}
@@ -208,9 +212,9 @@ export function NFCCardPreview({
             </div>
 
             {/* Bottom info */}
-            <div className={`w-full flex items-center justify-between text-[8px] @md:text-[9px] font-mono ${theme.textMuted}`}>
-              <span className="truncate max-w-[120px]">{profile.name}</span>
-              <span>www.avtive.app</span>
+            <div className={`w-full flex items-center justify-between gap-2 text-[8px] @md:text-[9px] font-mono ${theme.textMuted} min-w-0`}>
+              <span className="break-words text-left min-w-0">{profile.name}</span>
+              <span className="shrink-0">www.avtive.app</span>
             </div>
           </div>
         </div>
@@ -223,7 +227,7 @@ export function NFCCardPreview({
           <button
             onClick={handleDownload}
             disabled={isGeneratingPdf}
-            className={`flex items-center justify-center gap-1.5 min-h-[40px] py-2 px-3 rounded-xl ${theme.btnPrimary} text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer disabled:opacity-60`}
+            className={`flex items-center justify-center gap-1.5 min-h-[40px] py-2 px-3 rounded-xl ${theme.btnPrimary} text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer disabled:opacity-60 text-center`}
             title="Download Identity Pass as PDF"
           >
             {isGeneratingPdf ? (
@@ -231,13 +235,13 @@ export function NFCCardPreview({
             ) : (
               <Download className="w-3.5 h-3.5 shrink-0" />
             )}
-            <span className="truncate">{isGeneratingPdf ? 'Generating PDF...' : 'Download Card (PDF)'}</span>
+            <span>{isGeneratingPdf ? 'Generating PDF...' : 'Download Card (PDF)'}</span>
           </button>
 
           {/* Share Card */}
           <button
             onClick={onOpenShare}
-            className={`flex items-center justify-center gap-1.5 min-h-[40px] py-2 px-3 rounded-xl ${theme.btnSecondary} text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer`}
+            className={`flex items-center justify-center gap-1.5 min-h-[40px] py-2 px-3 rounded-xl ${theme.btnSecondary} text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer text-center`}
             title="Share Virtual Card"
           >
             <Share2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
@@ -250,10 +254,10 @@ export function NFCCardPreview({
           <button
             type="button"
             onClick={() => setIsFlipped(!isFlipped)}
-            className={`w-full flex items-center justify-center gap-1.5 min-h-[36px] py-2 px-3 rounded-xl border border-slate-200 dark:border-white/10 ${theme.subCardBg} text-[11px] font-semibold ${theme.textSecondary} hover:${theme.textPrimary} transition-all active:scale-95 cursor-pointer`}
+            className={`w-full flex items-center justify-center gap-1.5 min-h-[36px] py-2 px-3 rounded-xl border border-slate-200 dark:border-white/10 ${theme.subCardBg} text-[11px] font-semibold ${theme.textSecondary} hover:${theme.textPrimary} transition-all active:scale-95 cursor-pointer text-center`}
           >
             <RotateCw className="w-3 h-3 shrink-0" />
-            <span className="truncate">{isFlipped ? 'Show Front' : 'Flip Card'}</span>
+            <span>{isFlipped ? 'Show Front' : 'Flip Card'}</span>
           </button>
 
           {onOpenQRModal && (
@@ -261,10 +265,10 @@ export function NFCCardPreview({
               type="button"
               onClick={onOpenQRModal}
               aria-label="Open QR Code"
-              className={`w-full flex items-center justify-center gap-1.5 min-h-[36px] py-2 px-3 rounded-xl border border-slate-200 dark:border-white/10 ${theme.subCardBg} text-[11px] font-semibold ${theme.textSecondary} hover:${theme.textPrimary} transition-all active:scale-95 cursor-pointer`}
+              className={`w-full flex items-center justify-center gap-1.5 min-h-[36px] py-2 px-3 rounded-xl border border-slate-200 dark:border-white/10 ${theme.subCardBg} text-[11px] font-semibold ${theme.textSecondary} hover:${theme.textPrimary} transition-all active:scale-95 cursor-pointer text-center`}
             >
               <QrCode className="w-3 h-3 shrink-0" />
-              <span className="truncate">Open QR</span>
+              <span>Open QR</span>
             </button>
           )}
         </div>

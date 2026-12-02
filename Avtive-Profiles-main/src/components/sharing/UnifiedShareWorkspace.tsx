@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -49,7 +49,9 @@ import {
   getPresetFieldsForProfile,
   hasFieldValue,
   isFieldOwnerHidden,
-  isSensitiveNeverShareLabel
+  isSensitiveNeverShareLabel,
+  BUILT_IN_TEMPLATES,
+  filterAuthorizedSelection
 } from '@/lib/sharing/presets';
 import { sanitizeProfileForShare } from '@/lib/sharing/sanitize';
 import { downloadVCard } from '@/lib/vcard';
@@ -167,6 +169,25 @@ export function UnifiedShareWorkspace({
   const [quickTplName, setQuickTplName] = useState('');
   const [isSavingQuickTpl, setIsSavingQuickTpl] = useState(false);
 
+  // Templates State & Auto-save / Unsaved Selection Prompt
+  const [templates, setTemplates] = useState<ShareTemplateRecord[]>(BUILT_IN_TEMPLATES);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const [isLoadingTemplates, setIsLoadingTemplates] = useState(false);
+  const [recipientsResolvedOk, setRecipientsResolvedOk] = useState(false);
+  const [draftTemplateIdByProfile, setDraftTemplateIdByProfile] = useState<Record<string, string | undefined>>({
+    [activeProfile.id]: 'tpl-builtin-general'
+  });
+  const [hasUserModifiedFields, setHasUserModifiedFields] = useState(false);
+  const [templateSyncState, setTemplateSyncState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [templateSyncMessage, setTemplateSyncMessage] = useState<string>('');
+  const [showUnsavedTemplatePrompt, setShowUnsavedTemplatePrompt] = useState(false);
+  const [showUnsavedTemplateForm, setShowUnsavedTemplateForm] = useState(false);
+  const [unsavedTplName, setUnsavedTplName] = useState('');
+  const [unsavedTplDesc, setUnsavedTplDesc] = useState('');
+  const [isCreatingUnsavedTpl, setIsCreatingUnsavedTpl] = useState(false);
+  const [notNowDismissed, setNotNowDismissed] = useState(false);
+  const lastSyncedTemplateSigRef = useRef<string>('');
+
   // Recipients & Contact Tags fetched from /api/share/recipients
   const [recipientsList, setRecipientsList] = useState<ShareRecipientAssociation[]>([]);
   const [contactTags, setContactTags] = useState<ContactTagSummary[]>([]);
@@ -235,6 +256,7 @@ export function UnifiedShareWorkspace({
         }
         if (Array.isArray(data.eventLabels)) setPastEventLabels(data.eventLabels);
         setEmailConfigured(Boolean(data.emailConfigured));
+        setRecipientsResolvedOk(true);
       })
       .catch((err: unknown) => {
         if (active) {
@@ -252,6 +274,38 @@ export function UnifiedShareWorkspace({
     };
   }, [isOpen, isAuthRequired, markAuthRequired]);
 
+  // Fetch saved templates once authenticated (gated so expired 401 sessions never spam /api/share/templates)
+  useEffect(() => {
+    if (!isOpen || isAuthRequired || templatesLoaded) return;
+    if (!recipientsResolvedOk && activeTab !== 'templates') return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setIsLoadingTemplates(true);
+    });
+    fetch('/api/share/templates', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!active) return;
+        if (res.status === 401) {
+          markAuthRequired();
+          return;
+        }
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && Array.isArray(data.templates)) {
+          setTemplates(data.templates);
+        }
+        setTemplatesLoaded(true);
+      })
+      .catch(() => {
+        if (active) setTemplatesLoaded(true);
+      })
+      .finally(() => {
+        if (active) setIsLoadingTemplates(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, isAuthRequired, templatesLoaded, recipientsResolvedOk, activeTab, markAuthRequired]);
+
   const updateSelectedFields = useCallback(
     (next: string[]) => {
       setSelectedFields(next);
@@ -261,31 +315,129 @@ export function UnifiedShareWorkspace({
     [activeProfile.id, onUpdateDraftSelection]
   );
 
+  const buildNormalizedFieldSignature = useCallback((targetProfile: ProfileData, fields: string[]) => {
+    const { authorizedFields } = filterAuthorizedSelection(targetProfile, fields, {
+      allowConfirmedPrivate: true
+    });
+    return Array.from(new Set(authorizedFields)).sort().join('|');
+  }, []);
+
+  const activeTemplate = useMemo(
+    () => templates.find((t) => t.id === activeTemplateId) || null,
+    [templates, activeTemplateId]
+  );
+
+  const isBuiltInTemplate =
+    !activeTemplate ||
+    Boolean(activeTemplate.isBuiltIn) ||
+    activeTemplate.id.startsWith('tpl-builtin-');
+  const isActiveCustomTemplate = Boolean(activeTemplate && !isBuiltInTemplate);
+
+  const globallyEligibleKeys = useMemo(() => {
+    return getAllAvailableShareFieldKeys(activeProfile).filter((key) => {
+      if (isFieldOwnerHidden(activeProfile, key)) return false;
+      const tier = getFieldPrivacyTier(activeProfile, key);
+      if (tier === 'never_share') return false;
+      if (tier === 'private' && !confirmedPrivateFields.includes(key)) return false;
+      return true;
+    });
+  }, [activeProfile, confirmedPrivateFields]);
+
+  const allEligibleSelected =
+    globallyEligibleKeys.length > 0 &&
+    globallyEligibleKeys.every((k) => selectedFields.includes(k));
+
+  const applyFieldSelectionByUser = useCallback(
+    (nextFields: string[], nextConfirmedPrivate?: string[]) => {
+      if (nextConfirmedPrivate !== undefined) {
+        setConfirmedPrivateFields(nextConfirmedPrivate);
+      }
+      updateSelectedFields(nextFields);
+      setHasUserModifiedFields(true);
+      setShowUnsavedTemplatePrompt(false);
+      setTemplateSyncState('idle');
+
+      if (isActiveCustomTemplate && activeTemplate) {
+        setActivePreset('custom');
+        onUpdateDraftPreset?.(activeProfile.id, 'custom');
+        setActiveTemplateName(activeTemplate.name);
+        return;
+      }
+
+      setActivePreset('custom');
+      onUpdateDraftPreset?.(activeProfile.id, 'custom');
+      setActiveTemplateId(undefined);
+      setActiveTemplateName('Custom selection');
+      setDraftTemplateIdByProfile((prev) => ({ ...prev, [activeProfile.id]: undefined }));
+    },
+    [
+      activeProfile.id,
+      activeTemplate,
+      isActiveCustomTemplate,
+      onUpdateDraftPreset,
+      updateSelectedFields
+    ]
+  );
+
+  const handleSelectAllFields = () => {
+    if (globallyEligibleKeys.length === 0) return;
+    const { authorizedFields } = filterAuthorizedSelection(activeProfile, globallyEligibleKeys, {
+      allowConfirmedPrivate: true
+    });
+    setSafetyTarget(null);
+    applyFieldSelectionByUser(authorizedFields);
+  };
+
+  const handleClearAllFields = () => {
+    setSafetyTarget(null);
+    applyFieldSelectionByUser([], []);
+  };
+
   const handleSwitchProfile = (nextProfile: ProfileData) => {
     setSelectedRoleId(nextProfile.id);
     onSelectProfileId?.(nextProfile.id);
     setIsProfileMenuOpen(false);
     setGeneratedLink(null);
     setConfirmedPrivateFields([]);
+    setHasUserModifiedFields(false);
+    setShowUnsavedTemplatePrompt(false);
+    setShowUnsavedTemplateForm(false);
+    setNotNowDismissed(false);
+    setTemplateSyncState('idle');
+    setTemplateSyncMessage('');
 
     const savedFields = draftSelectionsByProfile?.[nextProfile.id];
     const savedPreset = draftPresetByProfile?.[nextProfile.id];
+    const savedTemplateId = draftTemplateIdByProfile[nextProfile.id];
     if (savedFields && savedFields.length > 0) {
       setSelectedFields(savedFields);
       setActivePreset(savedPreset || 'custom');
+      setActiveTemplateId(savedTemplateId);
+      const matchedTpl = templates.find((t) => t.id === savedTemplateId);
+      setActiveTemplateName(matchedTpl?.name || 'Custom selection');
     } else {
       const presetToUse = savedPreset && savedPreset !== 'custom' ? savedPreset : 'general';
       setActivePreset(presetToUse);
       setSelectedFields(getPresetFieldsForProfile(nextProfile, presetToUse));
+      setActiveTemplateId(`tpl-builtin-${presetToUse}`);
+      setActiveTemplateName(PRESET_DEFINITIONS[presetToUse].name);
     }
   };
 
   const handleSelectPreset = (presetKey: SharePresetKey) => {
     setActivePreset(presetKey);
     onUpdateDraftPreset?.(activeProfile.id, presetKey);
-    setActiveTemplateId(`tpl-builtin-${presetKey}`);
+    const tplId = `tpl-builtin-${presetKey}`;
+    setActiveTemplateId(tplId);
+    setDraftTemplateIdByProfile((prev) => ({ ...prev, [activeProfile.id]: tplId }));
     setActiveTemplateName(PRESET_DEFINITIONS[presetKey].name);
     setConfirmedPrivateFields([]);
+    setHasUserModifiedFields(false);
+    setShowUnsavedTemplatePrompt(false);
+    setShowUnsavedTemplateForm(false);
+    setNotNowDismissed(false);
+    setTemplateSyncState('idle');
+    setTemplateSyncMessage('');
     updateSelectedFields(getPresetFieldsForProfile(activeProfile, presetKey));
     setStatusFeedback(null);
   };
@@ -299,6 +451,7 @@ export function UnifiedShareWorkspace({
       onUpdateDraftPreset?.(activeProfile.id, 'custom');
     }
     setActiveTemplateId(tpl.id);
+    setDraftTemplateIdByProfile((prev) => ({ ...prev, [activeProfile.id]: tpl.id }));
     setActiveTemplateName(tpl.name);
 
     const allowed = tpl.selectedFields.filter(
@@ -306,6 +459,17 @@ export function UnifiedShareWorkspace({
         getFieldPrivacyTier(activeProfile, f) !== 'never_share' &&
         !isFieldOwnerHidden(activeProfile, f)
     );
+    const allowedPrivate = allowed.filter(
+      (f) => getFieldPrivacyTier(activeProfile, f) === 'private'
+    );
+    setConfirmedPrivateFields(allowedPrivate);
+    lastSyncedTemplateSigRef.current = buildNormalizedFieldSignature(activeProfile, allowed);
+    setHasUserModifiedFields(false);
+    setShowUnsavedTemplatePrompt(false);
+    setShowUnsavedTemplateForm(false);
+    setNotNowDismissed(false);
+    setTemplateSyncState('idle');
+    setTemplateSyncMessage('');
     updateSelectedFields(allowed);
     setActiveTab('share');
     setSubView('configure');
@@ -358,11 +522,10 @@ export function UnifiedShareWorkspace({
     }
 
     if (isCurrentlySelected) {
-      setActivePreset('custom');
-      onUpdateDraftPreset?.(activeProfile.id, 'custom');
-      setActiveTemplateName('Custom selection');
-      setConfirmedPrivateFields((prev) => prev.filter((k) => k !== fieldKey));
-      updateSelectedFields(selectedFields.filter((k) => k !== fieldKey));
+      applyFieldSelectionByUser(
+        selectedFields.filter((k) => k !== fieldKey),
+        confirmedPrivateFields.filter((k) => k !== fieldKey)
+      );
       return;
     }
 
@@ -390,19 +553,185 @@ export function UnifiedShareWorkspace({
       return;
     }
 
-    setActivePreset('custom');
-    onUpdateDraftPreset?.(activeProfile.id, 'custom');
-    setActiveTemplateName('Custom selection');
-    updateSelectedFields([...selectedFields, fieldKey]);
+    applyFieldSelectionByUser([...selectedFields, fieldKey]);
   };
 
   const handleConfirmPrivateField = (fieldKey: string) => {
-    setConfirmedPrivateFields((prev) => Array.from(new Set([...prev, fieldKey])));
+    const nextConfirmed = Array.from(new Set([...confirmedPrivateFields, fieldKey]));
     if (!selectedFields.includes(fieldKey)) {
-      setActivePreset('custom');
-      onUpdateDraftPreset?.(activeProfile.id, 'custom');
-      setActiveTemplateName('Custom selection');
-      updateSelectedFields([...selectedFields, fieldKey]);
+      applyFieldSelectionByUser([...selectedFields, fieldKey], nextConfirmed);
+    } else {
+      setConfirmedPrivateFields(nextConfirmed);
+    }
+  };
+
+  // Auto-save edits when an existing custom template is active (never overwrites built-in templates)
+  useEffect(() => {
+    if (!isOpen || isAuthRequired || !hasUserModifiedFields || !isActiveCustomTemplate || !activeTemplate) {
+      return;
+    }
+    if (activeTemplate.isBuiltIn || activeTemplate.id.startsWith('tpl-builtin-')) return;
+
+    const authorized = filterAuthorizedSelection(activeProfile, selectedFields, {
+      allowConfirmedPrivate: true
+    }).authorizedFields;
+    const currentSig = Array.from(new Set(authorized)).sort().join('|');
+    const tplSig = buildNormalizedFieldSignature(activeProfile, activeTemplate.selectedFields);
+    if (currentSig === tplSig || currentSig === lastSyncedTemplateSigRef.current) return;
+
+    const timer = setTimeout(async () => {
+      setTemplateSyncState('saving');
+      setTemplateSyncMessage(`Saving "${activeTemplate.name}"...`);
+      try {
+        const res = await fetch(`/api/share/templates/${encodeURIComponent(activeTemplate.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            selectedFields: authorized,
+            profileId: activeProfile.id
+          })
+        });
+        const { data } = await safeParseJsonResponse(res);
+        if (res.status === 401) {
+          markAuthRequired();
+          setTemplateSyncState('error');
+          setTemplateSyncMessage('Your session has expired. Could not save template.');
+          return;
+        }
+        if (!res.ok || !data?.template) {
+          throw new Error(resolveApiErrorMessage(res, data, 'Failed to save template changes.'));
+        }
+        lastSyncedTemplateSigRef.current = currentSig;
+        setTemplates((prev) => prev.map((t) => (t.id === data.template.id ? data.template : t)));
+        setTemplateSyncState('saved');
+        setTemplateSyncMessage(`Saved to "${data.template.name}"`);
+      } catch (err: unknown) {
+        setTemplateSyncState('error');
+        setTemplateSyncMessage(err instanceof Error ? err.message : 'Failed to save template changes.');
+      }
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [
+    isOpen,
+    isAuthRequired,
+    hasUserModifiedFields,
+    isActiveCustomTemplate,
+    activeTemplate,
+    activeProfile,
+    selectedFields,
+    buildNormalizedFieldSignature,
+    markAuthRequired
+  ]);
+
+  // Prompt to save custom selection as a template when no active custom template and no equivalent custom template exists
+  useEffect(() => {
+    if (
+      !isOpen ||
+      isAuthRequired ||
+      !hasUserModifiedFields ||
+      isActiveCustomTemplate ||
+      !templatesLoaded ||
+      activeTab !== 'share' ||
+      subView !== 'configure'
+    ) {
+      return;
+    }
+
+    const authorized = filterAuthorizedSelection(activeProfile, selectedFields, {
+      allowConfirmedPrivate: true
+    }).authorizedFields;
+    if (authorized.length === 0) {
+      setShowUnsavedTemplatePrompt(false);
+      return;
+    }
+
+    const currentSig = Array.from(new Set(authorized)).sort().join('|');
+    const equivalentCustom = templates.some(
+      (t) =>
+        !t.isBuiltIn &&
+        !t.id.startsWith('tpl-builtin-') &&
+        buildNormalizedFieldSignature(activeProfile, t.selectedFields) === currentSig
+    );
+    if (equivalentCustom) {
+      setShowUnsavedTemplatePrompt(false);
+      return;
+    }
+    if (notNowDismissed || showUnsavedTemplateForm) return;
+
+    const timer = setTimeout(() => {
+      setShowUnsavedTemplatePrompt(true);
+    }, 550);
+
+    return () => clearTimeout(timer);
+  }, [
+    isOpen,
+    isAuthRequired,
+    hasUserModifiedFields,
+    isActiveCustomTemplate,
+    templatesLoaded,
+    templates,
+    activeTab,
+    subView,
+    activeProfile,
+    selectedFields,
+    notNowDismissed,
+    showUnsavedTemplateForm,
+    buildNormalizedFieldSignature
+  ]);
+
+  const handleCreateTemplateFromPrompt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isAuthRequired) {
+      setStatusFeedback({ type: 'error', text: 'Your session has expired. Please sign in again.' });
+      return;
+    }
+    if (!unsavedTplName.trim()) return;
+    setIsCreatingUnsavedTpl(true);
+    try {
+      const authorized = filterAuthorizedSelection(activeProfile, selectedFields, {
+        allowConfirmedPrivate: true
+      }).authorizedFields;
+      const res = await fetch('/api/share/templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: unsavedTplName.trim(),
+          description: unsavedTplDesc.trim() || undefined,
+          selectedFields: authorized,
+          profileId: activeProfile.id
+        })
+      });
+      const { data } = await safeParseJsonResponse(res);
+      if (res.status === 401) {
+        markAuthRequired();
+        throw new Error(data?.error || 'Your session has expired. Please sign in again.');
+      }
+      if (!res.ok || !data?.template) {
+        throw new Error(resolveApiErrorMessage(res, data, 'Failed to add template.'));
+      }
+      const created: ShareTemplateRecord = data.template;
+      setTemplates((prev) => [...prev.filter((t) => t.id !== created.id), created]);
+      lastSyncedTemplateSigRef.current = buildNormalizedFieldSignature(activeProfile, authorized);
+      setActiveTemplateId(created.id);
+      setActiveTemplateName(created.name);
+      setDraftTemplateIdByProfile((prev) => ({ ...prev, [activeProfile.id]: created.id }));
+      setHasUserModifiedFields(false);
+      setShowUnsavedTemplatePrompt(false);
+      setShowUnsavedTemplateForm(false);
+      setNotNowDismissed(false);
+      setUnsavedTplName('');
+      setUnsavedTplDesc('');
+      setTemplateSyncState('saved');
+      setTemplateSyncMessage(`Saved to "${created.name}"`);
+      setStatusFeedback({ type: 'success', text: `Added "${created.name}" to Templates.` });
+    } catch (err: unknown) {
+      setStatusFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to create template.'
+      });
+    } finally {
+      setIsCreatingUnsavedTpl(false);
     }
   };
 
@@ -642,8 +971,17 @@ export function UnifiedShareWorkspace({
       if (!res.ok || !data?.template) {
         throw new Error(resolveApiErrorMessage(res, data, 'Failed to save template.'));
       }
+      setTemplates((prev) => [...prev.filter((t) => t.id !== data.template.id), data.template]);
+      lastSyncedTemplateSigRef.current = buildNormalizedFieldSignature(activeProfile, selectedFields);
+      setHasUserModifiedFields(false);
+      setShowUnsavedTemplatePrompt(false);
+      setShowUnsavedTemplateForm(false);
+      setNotNowDismissed(false);
+      setTemplateSyncState('saved');
+      setTemplateSyncMessage(`Saved to "${data.template.name}"`);
       setActiveTemplateId(data.template.id);
       setActiveTemplateName(data.template.name);
+      setDraftTemplateIdByProfile((prev) => ({ ...prev, [activeProfile.id]: data.template.id }));
       setShowQuickSaveTpl(false);
       setQuickTplName('');
       setStatusFeedback({ type: 'success', text: `Saved custom template "${data.template.name}".` });
@@ -999,7 +1337,112 @@ export function UnifiedShareWorkspace({
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
+              {(isActiveCustomTemplate || templateSyncState !== 'idle') && (
+                <div className="pt-1 flex items-center justify-between gap-2 text-[11px]" data-testid="template-sync-status">
+                  <span className="text-zinc-500 dark:text-zinc-400 truncate">
+                    Active template:{' '}
+                    <strong className="text-zinc-900 dark:text-zinc-100">{activeTemplate?.name || activeTemplateName}</strong>
+                  </span>
+                  {templateSyncState === 'saving' && (
+                    <span className="inline-flex items-center gap-1 font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Saving...
+                    </span>
+                  )}
+                  {templateSyncState === 'saved' && (
+                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                      <Check className="w-3 h-3" />
+                      {templateSyncMessage || 'Saved'}
+                    </span>
+                  )}
+                  {templateSyncState === 'error' && (
+                    <span className="inline-flex items-center gap-1 font-semibold text-rose-600 dark:text-rose-400 shrink-0">
+                      <AlertCircle className="w-3 h-3" />
+                      {templateSyncMessage || 'Save error'}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
+
+            {/* Unsaved Custom Selection Template Prompt */}
+            {showUnsavedTemplatePrompt && (
+              <div
+                data-testid="unsaved-template-prompt"
+                className="rounded-2xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/90 p-3.5 space-y-2.5 shadow-2xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-relaxed">
+                    This field selection is not saved as a template. Would you like to add it to your Templates?
+                  </p>
+                </div>
+
+                {!showUnsavedTemplateForm ? (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowUnsavedTemplateForm(true)}
+                      className="px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-bold cursor-pointer hover:opacity-90 transition-opacity"
+                    >
+                      Add to Templates
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotNowDismissed(true);
+                        setShowUnsavedTemplatePrompt(false);
+                        setShowUnsavedTemplateForm(false);
+                      }}
+                      className="px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      Not Now
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleCreateTemplateFromPrompt} className="space-y-2">
+                    <div className="grid grid-cols-1 @md:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        required
+                        aria-label="Template name"
+                        value={unsavedTplName}
+                        onChange={(e) => setUnsavedTplName(e.target.value)}
+                        placeholder="Template name (required)"
+                        className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-950 dark:text-white"
+                      />
+                      <input
+                        type="text"
+                        aria-label="Template description"
+                        value={unsavedTplDesc}
+                        onChange={(e) => setUnsavedTplDesc(e.target.value)}
+                        placeholder="Description (optional)"
+                        className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-950 dark:text-white"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={isCreatingUnsavedTpl || !unsavedTplName.trim()}
+                        className="px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {isCreatingUnsavedTpl ? 'Saving...' : 'Save Template'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowUnsavedTemplateForm(false);
+                          setNotNowDismissed(true);
+                          setShowUnsavedTemplatePrompt(false);
+                        }}
+                        className="px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
 
             {/* Quick Save Custom Template Form */}
             {showQuickSaveTpl && (
@@ -1030,10 +1473,10 @@ export function UnifiedShareWorkspace({
               <LiveSharePreview profile={activeProfile} selectedFields={selectedFields} />
             )}
 
-            {/* Step 3-5: Link Title, Contacts, Event, Expiry & Actions */}
+            {/* Step 2: Link Title, Contacts, Event & Expiry */}
             <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] p-4 space-y-3 shadow-2xs">
               <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                3 · Recipients, Expiry &amp; Actions
+                2 · Recipients &amp; Expiry
               </div>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
@@ -1131,6 +1574,311 @@ export function UnifiedShareWorkspace({
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Grouped Individual Information Controls */}
+            <div className="space-y-3 pb-2">
+              <div
+                data-testid="share-global-selection-controls"
+                className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] px-4 py-3 flex items-center justify-between gap-3 flex-wrap shadow-2xs"
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    3 · Select Profile Fields
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Toggle individual fields or use bulk controls (Never Share &amp; unconfirmed Private items stay protected).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllFields}
+                    disabled={globallyEligibleKeys.length === 0 || allEligibleSelected}
+                    className="min-h-[34px] px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-bold cursor-pointer hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearAllFields}
+                    disabled={selectedFields.length === 0}
+                    className="min-h-[34px] px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-semibold text-zinc-800 dark:text-zinc-200 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </div>
+
+              {SHAREABLE_FIELD_GROUPS.map((group) => {
+                if (group.id === 'custom') {
+                  const customList = activeProfile.customFields || [];
+                  if (customList.length === 0) return null;
+                  const eligibleCustomKeys = customList
+                    .map((cf) => `custom-field-${cf.id}`)
+                    .filter((cfKey) => {
+                      const tier = getFieldPrivacyTier(activeProfile, cfKey);
+                      return (
+                        tier !== 'never_share' &&
+                        (tier !== 'private' || confirmedPrivateFields.includes(cfKey)) &&
+                        !isFieldOwnerHidden(activeProfile, cfKey)
+                      );
+                    });
+                  const isCustomGroupAllOn =
+                    eligibleCustomKeys.length > 0 &&
+                    eligibleCustomKeys.every((k) => selectedFields.includes(k));
+
+                  return (
+                    <div
+                      key={group.id}
+                      className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] overflow-hidden"
+                    >
+                      <div className="px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                            {group.label}
+                          </span>
+                          <span className="text-[10px] text-zinc-400">
+                            {customList.length} item(s)
+                          </span>
+                        </div>
+                        {eligibleCustomKeys.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isCustomGroupAllOn) {
+                                applyFieldSelectionByUser(
+                                  selectedFields.filter((k) => !eligibleCustomKeys.includes(k)),
+                                  confirmedPrivateFields.filter((k) => !eligibleCustomKeys.includes(k))
+                                );
+                              } else {
+                                applyFieldSelectionByUser(
+                                  Array.from(new Set([...selectedFields, ...eligibleCustomKeys]))
+                                );
+                              }
+                            }}
+                            className="text-[11px] font-semibold text-zinc-900 dark:text-zinc-200 hover:underline cursor-pointer shrink-0"
+                          >
+                            {isCustomGroupAllOn ? 'Clear group' : 'Select group'}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+                        {customList.map((cf) => {
+                          const cfKey = `custom-field-${cf.id}`;
+                          const label = cf.label || (cf as any).title || 'Custom Field';
+                          const tier = getFieldPrivacyTier(activeProfile, cfKey);
+                          const hiddenOnProfile = isFieldOwnerHidden(activeProfile, cfKey);
+                          const isOn = selectedFields.includes(cfKey) && tier !== 'never_share' && !hiddenOnProfile;
+                          const isNeverShare = tier === 'never_share';
+                          const isPrivate = tier === 'private';
+
+                          return (
+                            <div key={cfKey} className="px-4 py-2.5 flex items-center justify-between gap-2.5">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-semibold text-zinc-950 dark:text-white truncate">
+                                    {label}
+                                  </span>
+                                  {isNeverShare && (
+                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-bold inline-flex items-center gap-0.5">
+                                      <Lock className="w-2.5 h-2.5" />
+                                      Never Share
+                                    </span>
+                                  )}
+                                  {isPrivate && !isNeverShare && (
+                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold">
+                                      Private
+                                    </span>
+                                  )}
+                                  {hiddenOnProfile && !isNeverShare && (
+                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-100 dark:bg-zinc-900 text-zinc-500 font-medium">
+                                      Hidden on profile
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                                  {getFieldMaskedValue(cfKey)}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                {!isSensitiveNeverShareLabel(label) && (
+                                  <select
+                                    aria-label={`Privacy classification for ${label}`}
+                                    value={tier}
+                                    onChange={(e) =>
+                                      handleChangeFieldPrivacy(cfKey, e.target.value as PrivacyTier)
+                                    }
+                                    className="text-[10px] px-1.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                                  >
+                                    <option value="normal">Normal</option>
+                                    <option value="private">Private</option>
+                                    <option value="never_share">Never Share</option>
+                                  </select>
+                                )}
+
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={isOn}
+                                  aria-label={`Toggle ${label}`}
+                                  onClick={() => handleToggleField(cfKey, label)}
+                                  className={`w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${isNeverShare || hiddenOnProfile
+                                    ? 'bg-zinc-200 dark:bg-zinc-800 justify-start opacity-60'
+                                    : isOn
+                                      ? 'bg-black dark:bg-white justify-end'
+                                      : 'bg-zinc-300 dark:bg-zinc-700 justify-start'
+                                    }`}
+                                >
+                                  <span className="w-4.5 h-4.5 rounded-full bg-white dark:bg-black shadow-xs" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                }
+
+                const groupFields = SHAREABLE_FIELDS.filter((f) => f.group === group.id);
+                const allGroupKeys = groupFields
+                  .filter(
+                    (f) =>
+                      getFieldPrivacyTier(activeProfile, f.key) === 'normal' &&
+                      !isFieldOwnerHidden(activeProfile, f.key)
+                  )
+                  .map((f) => f.key);
+                const isGroupAllOn =
+                  allGroupKeys.length > 0 && allGroupKeys.every((k) => selectedFields.includes(k));
+
+                return (
+                  <div
+                    key={group.id}
+                    className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] overflow-hidden"
+                  >
+                    <div className="px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                        {group.label}
+                      </span>
+
+                      {allGroupKeys.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isGroupAllOn) {
+                              applyFieldSelectionByUser(
+                                selectedFields.filter((k) => !allGroupKeys.includes(k)),
+                                confirmedPrivateFields.filter((k) => !allGroupKeys.includes(k))
+                              );
+                            } else {
+                              applyFieldSelectionByUser(
+                                Array.from(new Set([...selectedFields, ...allGroupKeys]))
+                              );
+                            }
+                          }}
+                          className="text-[11px] font-semibold text-zinc-900 dark:text-zinc-200 hover:underline cursor-pointer"
+                        >
+                          {isGroupAllOn ? 'Clear group' : 'Select group'}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+                      {groupFields.map((field) => {
+                        const tier = getFieldPrivacyTier(activeProfile, field.key);
+                        const ownerHidden = isFieldOwnerHidden(activeProfile, field.key);
+                        const isOn =
+                          selectedFields.includes(field.key) && tier !== 'never_share' && !ownerHidden;
+                        const isNeverShare = tier === 'never_share';
+                        const isPrivate = tier === 'private';
+
+                        return (
+                          <div
+                            key={field.key}
+                            className="px-4 py-2.5 flex items-center justify-between gap-2.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-semibold text-zinc-950 dark:text-white truncate">
+                                  {field.label}
+                                </span>
+                                {isNeverShare && (
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-bold inline-flex items-center gap-0.5">
+                                    <Lock className="w-2.5 h-2.5" />
+                                    Never Share
+                                  </span>
+                                )}
+                                {isPrivate && !isNeverShare && (
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold">
+                                    Private
+                                  </span>
+                                )}
+                                {ownerHidden && !isNeverShare && (
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-100 dark:bg-zinc-900 text-zinc-500 font-medium">
+                                    Hidden on profile
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                                {getFieldMaskedValue(field.key)}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <select
+                                aria-label={`Privacy tier for ${field.label}`}
+                                value={tier}
+                                onChange={(e) =>
+                                  handleChangeFieldPrivacy(field.key, e.target.value as PrivacyTier)
+                                }
+                                className="text-[10px] px-1.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                              >
+                                <option value="normal">Normal</option>
+                                <option value="private">Private</option>
+                                <option value="never_share">Never Share</option>
+                              </select>
+
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={isOn}
+                                aria-label={`Toggle ${field.label}`}
+                                onClick={() => handleToggleField(field.key, field.label)}
+                                className={`w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${isNeverShare || ownerHidden
+                                  ? 'bg-zinc-200 dark:bg-zinc-800 justify-start opacity-60'
+                                  : isOn
+                                    ? 'bg-black dark:bg-white justify-end'
+                                    : 'bg-zinc-300 dark:bg-zinc-700 justify-start'
+                                  }`}
+                              >
+                                <span className="w-4.5 h-4.5 rounded-full bg-white dark:bg-black shadow-xs" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Step 4: Bottom Sharing Methods & Direct Public Profile URL */}
+            <div
+              data-testid="share-methods-bottom-section"
+              className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] p-4 space-y-3 shadow-2xs"
+            >
+              <div className="space-y-0.5">
+                <h3 className="text-xs font-bold tracking-tight text-zinc-950 dark:text-white">
+                  Choose How to Share Your Profile
+                </h3>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Create a scoped share link, download a vCard, tap phones, or copy your public profile URL.
+                </p>
               </div>
 
               <div className="grid grid-cols-3 @md:grid-cols-5 gap-1.5 pt-1">
@@ -1269,227 +2017,6 @@ export function UnifiedShareWorkspace({
                 </div>
               )}
             </div>
-
-            {/* Grouped Individual Information Controls */}
-            <div className="space-y-3 pb-6">
-              {SHAREABLE_FIELD_GROUPS.map((group) => {
-                if (group.id === 'custom') {
-                  const customList = activeProfile.customFields || [];
-                  if (customList.length === 0) return null;
-
-                  return (
-                    <div
-                      key={group.id}
-                      className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] overflow-hidden"
-                    >
-                      <div className="px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-                        <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                          {group.label}
-                        </span>
-                        <span className="text-[10px] text-zinc-400">
-                          {customList.length} item(s)
-                        </span>
-                      </div>
-
-                      <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
-                        {customList.map((cf) => {
-                          const cfKey = `custom-field-${cf.id}`;
-                          const label = cf.label || (cf as any).title || 'Custom Field';
-                          const tier = getFieldPrivacyTier(activeProfile, cfKey);
-                          const hiddenOnProfile = isFieldOwnerHidden(activeProfile, cfKey);
-                          const isOn = selectedFields.includes(cfKey) && tier !== 'never_share' && !hiddenOnProfile;
-                          const isNeverShare = tier === 'never_share';
-                          const isPrivate = tier === 'private';
-
-                          return (
-                            <div key={cfKey} className="px-4 py-2.5 flex items-center justify-between gap-2.5">
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-xs font-semibold text-zinc-950 dark:text-white truncate">
-                                    {label}
-                                  </span>
-                                  {isNeverShare && (
-                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-bold inline-flex items-center gap-0.5">
-                                      <Lock className="w-2.5 h-2.5" />
-                                      Never Share
-                                    </span>
-                                  )}
-                                  {isPrivate && !isNeverShare && (
-                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold">
-                                      Private
-                                    </span>
-                                  )}
-                                  {hiddenOnProfile && !isNeverShare && (
-                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-100 dark:bg-zinc-900 text-zinc-500 font-medium">
-                                      Hidden on profile
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                                  {getFieldMaskedValue(cfKey)}
-                                </p>
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0">
-                                {!isSensitiveNeverShareLabel(label) && (
-                                  <select
-                                    aria-label={`Privacy classification for ${label}`}
-                                    value={tier}
-                                    onChange={(e) =>
-                                      handleChangeFieldPrivacy(cfKey, e.target.value as PrivacyTier)
-                                    }
-                                    className="text-[10px] px-1.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 cursor-pointer"
-                                  >
-                                    <option value="normal">Normal</option>
-                                    <option value="private">Private</option>
-                                    <option value="never_share">Never Share</option>
-                                  </select>
-                                )}
-
-                                <button
-                                  type="button"
-                                  role="switch"
-                                  aria-checked={isOn}
-                                  aria-label={`Toggle ${label}`}
-                                  onClick={() => handleToggleField(cfKey, label)}
-                                  className={`w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${isNeverShare || hiddenOnProfile
-                                    ? 'bg-zinc-200 dark:bg-zinc-800 justify-start opacity-60'
-                                    : isOn
-                                      ? 'bg-black dark:bg-white justify-end'
-                                      : 'bg-zinc-300 dark:bg-zinc-700 justify-start'
-                                    }`}
-                                >
-                                  <span className="w-4.5 h-4.5 rounded-full bg-white dark:bg-black shadow-xs" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                }
-
-                const groupFields = SHAREABLE_FIELDS.filter((f) => f.group === group.id);
-                const allGroupKeys = groupFields
-                  .filter(
-                    (f) =>
-                      getFieldPrivacyTier(activeProfile, f.key) === 'normal' &&
-                      !isFieldOwnerHidden(activeProfile, f.key)
-                  )
-                  .map((f) => f.key);
-                const isGroupAllOn =
-                  allGroupKeys.length > 0 && allGroupKeys.every((k) => selectedFields.includes(k));
-
-                return (
-                  <div
-                    key={group.id}
-                    className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] overflow-hidden"
-                  >
-                    <div className="px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                        {group.label}
-                      </span>
-
-                      {allGroupKeys.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActivePreset('custom');
-                            onUpdateDraftPreset?.(activeProfile.id, 'custom');
-                            setActiveTemplateName('Custom selection');
-                            if (isGroupAllOn) {
-                              updateSelectedFields(selectedFields.filter((k) => !allGroupKeys.includes(k)));
-                            } else {
-                              updateSelectedFields(Array.from(new Set([...selectedFields, ...allGroupKeys])));
-                            }
-                          }}
-                          className="text-[11px] font-semibold text-zinc-900 dark:text-zinc-200 hover:underline cursor-pointer"
-                        >
-                          {isGroupAllOn ? 'Clear group' : 'Select all'}
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
-                      {groupFields.map((field) => {
-                        const tier = getFieldPrivacyTier(activeProfile, field.key);
-                        const ownerHidden = isFieldOwnerHidden(activeProfile, field.key);
-                        const isOn =
-                          selectedFields.includes(field.key) && tier !== 'never_share' && !ownerHidden;
-                        const isNeverShare = tier === 'never_share';
-                        const isPrivate = tier === 'private';
-
-                        return (
-                          <div
-                            key={field.key}
-                            className="px-4 py-2.5 flex items-center justify-between gap-2.5"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-xs font-semibold text-zinc-950 dark:text-white truncate">
-                                  {field.label}
-                                </span>
-                                {isNeverShare && (
-                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-bold inline-flex items-center gap-0.5">
-                                    <Lock className="w-2.5 h-2.5" />
-                                    Never Share
-                                  </span>
-                                )}
-                                {isPrivate && !isNeverShare && (
-                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-bold">
-                                    Private
-                                  </span>
-                                )}
-                                {ownerHidden && !isNeverShare && (
-                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-100 dark:bg-zinc-900 text-zinc-500 font-medium">
-                                    Hidden on profile
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                                {getFieldMaskedValue(field.key)}
-                              </p>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <select
-                                aria-label={`Privacy tier for ${field.label}`}
-                                value={tier}
-                                onChange={(e) =>
-                                  handleChangeFieldPrivacy(field.key, e.target.value as PrivacyTier)
-                                }
-                                className="text-[10px] px-1.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 cursor-pointer"
-                              >
-                                <option value="normal">Normal</option>
-                                <option value="private">Private</option>
-                                <option value="never_share">Never Share</option>
-                              </select>
-
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={isOn}
-                                aria-label={`Toggle ${field.label}`}
-                                onClick={() => handleToggleField(field.key, field.label)}
-                                className={`w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${isNeverShare || ownerHidden
-                                  ? 'bg-zinc-200 dark:bg-zinc-800 justify-start opacity-60'
-                                  : isOn
-                                    ? 'bg-black dark:bg-white justify-end'
-                                    : 'bg-zinc-300 dark:bg-zinc-700 justify-start'
-                                  }`}
-                              >
-                                <span className="w-4.5 h-4.5 rounded-full bg-white dark:bg-black shadow-xs" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           </div>
         )}
 
@@ -1528,6 +2055,10 @@ export function UnifiedShareWorkspace({
               profile={activeProfile}
               activeTemplateId={activeTemplateId}
               currentSelectedFields={selectedFields}
+              templates={templates}
+              templatesLoading={isLoadingTemplates}
+              templatesLoaded={templatesLoaded}
+              onTemplatesChange={setTemplates}
               isAuthRequired={isAuthRequired}
               onAuthRequired={markAuthRequired}
               onApplyTemplate={handleApplyTemplate}

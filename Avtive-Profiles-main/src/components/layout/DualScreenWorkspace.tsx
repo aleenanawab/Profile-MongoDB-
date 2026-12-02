@@ -81,8 +81,8 @@ export function DualScreenWorkspace({
     <div
       style={stageBackgroundStyle}
       className={`w-full ${fillContainer
-          ? 'flex-1 h-full min-h-0 max-h-full pb-[max(0rem,env(safe-area-inset-bottom))]'
-          : 'min-h-[100vh] min-h-[100dvh] h-[100vh] h-[100dvh] max-h-[100dvh] pt-[max(0rem,env(safe-area-inset-top))] pb-[max(0rem,env(safe-area-inset-bottom))]'
+        ? 'flex-1 h-full min-h-0 max-h-full pb-[max(0rem,env(safe-area-inset-bottom))]'
+        : 'min-h-[100vh] min-h-[100dvh] h-[100vh] h-[100dvh] max-h-[100dvh] pt-[max(0rem,env(safe-area-inset-top))] pb-[max(0rem,env(safe-area-inset-bottom))]'
         } flex flex-col justify-start ${stageBackgroundStyle ? 'bg-transparent' : 'bg-white dark:bg-black'} text-zinc-950 dark:text-zinc-100 font-sans selection:bg-zinc-900/20 dark:selection:bg-white/25 transition-colors duration-200 overflow-hidden box-border pl-[max(0rem,env(safe-area-inset-left))] pr-[max(0rem,env(safe-area-inset-right))] ${className}`}
     >
 
@@ -97,10 +97,9 @@ export function DualScreenWorkspace({
         <section
           aria-label="Desktop Working Screen"
           className={`${!hideMobilePreview && mobileActiveView === 'preview' ? 'hidden xl:flex' : 'flex'
-            } flex-1 h-full min-h-0 w-full min-w-0 ${hideMobilePreview ? 'max-w-[1100px]' : 'max-w-[1240px]'} flex-col ${
-              desktopSurfaceTransparent
-                ? 'rounded-none sm:rounded-2xl lg:rounded-3xl border-0 bg-transparent shadow-none'
-                : 'rounded-none sm:rounded-2xl lg:rounded-3xl border-0 sm:border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] shadow-none sm:shadow-xl shadow-black/5 dark:shadow-2xl dark:shadow-black/60'
+            } flex-1 h-full min-h-0 w-full min-w-0 ${hideMobilePreview ? 'max-w-[1100px]' : 'max-w-[1240px]'} flex-col ${desktopSurfaceTransparent
+              ? 'rounded-none sm:rounded-2xl lg:rounded-3xl border-0 bg-transparent shadow-none'
+              : 'rounded-none sm:rounded-2xl lg:rounded-3xl border-0 sm:border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#0A0A0A] shadow-none sm:shadow-xl shadow-black/5 dark:shadow-2xl dark:shadow-black/60'
             } overflow-hidden transition-colors box-border relative`}
         >
           {/* Desktop Browser Window Header Frame */}
@@ -171,9 +170,8 @@ export function DualScreenWorkspace({
 
           {/* Desktop Screen Canvas Workspace */}
           <div
-            className={`flex-1 h-full min-h-0 w-full overflow-hidden flex flex-col ${
-              desktopSurfaceTransparent ? 'bg-transparent' : 'bg-zinc-50 dark:bg-black'
-            } transition-colors box-border`}
+            className={`flex-1 h-full min-h-0 w-full overflow-hidden flex flex-col ${desktopSurfaceTransparent ? 'bg-transparent' : 'bg-zinc-50 dark:bg-black'
+              } transition-colors box-border`}
           >
             {desktopContent}
           </div>
@@ -187,7 +185,7 @@ export function DualScreenWorkspace({
           <aside
             aria-label="Mobile Working Screen"
             className={`${mobileActiveView === 'preview' ? 'flex' : 'hidden xl:flex'
-              } w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] min-w-0 shrink-0 flex-col items-center justify-start sticky top-2 sm:top-3 lg:top-4 self-center xl:self-start box-border transition-colors ${fillContainer ? 'my-1 xl:my-0 max-h-full' : 'my-auto'
+              } w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] min-w-0 shrink-0 flex-col items-center justify-start sticky top-2 sm:top-3 lg:top-4 self-center xl:self-start box-border transition-colors ${fillContainer ? 'my-1 xl:my-0 max-h-full' : 'my-auto'
               }`}
           >
             {/* Mobile Floating Back-to-Workspace Banner (< xl only) */}
@@ -208,10 +206,10 @@ export function DualScreenWorkspace({
             </div>
 
             {/* Smartphone Chassis Frame (Responsive, fits viewport height at 100% zoom) */}
-            <div className={`w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] ${fillContainer
-                ? 'h-[min(667px,calc(100dvh-10.25rem))] xl:h-[min(667px,calc(100dvh-8.75rem))]'
-                : 'h-[min(667px,calc(100dvh-2rem))] sm:h-[min(667px,calc(100dvh-2.5rem))]'
-              } rounded-[32px] sm:rounded-[38px] 2xl:rounded-[40px] border-[5px] sm:border-[6px] border-zinc-300 dark:border-zinc-800 bg-white dark:bg-black shadow-xl shadow-black/10 dark:shadow-2xl dark:shadow-black/80 flex flex-col overflow-hidden relative ring-1 ring-black/5 dark:ring-white/10 transition-colors box-border`}>
+            <div className={`w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] ${fillContainer
+              ? 'h-[min(667px,calc(100dvh-10.25rem))] xl:h-[min(667px,calc(100dvh-8.75rem))]'
+              : 'h-[min(667px,calc(100dvh-2rem))] sm:h-[min(667px,calc(100dvh-2.5rem))]'
+              } rounded-[28px] sm:rounded-[38px] 2xl:rounded-[40px] border-[4px] sm:border-[6px] border-zinc-300 dark:border-zinc-800 bg-white dark:bg-black shadow-xl shadow-black/10 dark:shadow-2xl dark:shadow-black/80 flex flex-col overflow-hidden relative ring-1 ring-black/5 dark:ring-white/10 transition-colors box-border`}>
 
               {/* Phone Top Notch / Dynamic Island + 9:41 Status Bar */}
               <div className="w-full bg-zinc-100 dark:bg-black pt-2 px-4 pb-1 flex items-center justify-between text-[11px] font-mono font-semibold text-zinc-700 dark:text-zinc-300 shrink-0 border-b border-zinc-200 dark:border-zinc-800 select-none transition-colors">

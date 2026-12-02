@@ -791,7 +791,7 @@ async function runTests() {
         'Owner mobile preview must not downgrade to visitor Connect button in My Profile mode'
       );
 
-      // Clicking Edit Profile INSIDE mobile preview opens inline Edit mode while keeping profile-card-shell & smartphone preview mounted
+      // Clicking Edit Profile INSIDE mobile preview opens full inline Edit mode INSIDE the mobile phone (synced live with desktop)
       const mobileHeroEditBtn = Array.from(mobilePanelEl!.querySelectorAll('button')).find(
         (b) => (b.textContent || '').trim() === 'Edit Profile'
       ) as HTMLButtonElement | undefined;
@@ -799,25 +799,28 @@ async function runTests() {
       await React.act(async () => {
         mobileHeroEditBtn!.click();
       });
-      assert.strictEqual(dom.window.location.search, '?edit=true', 'Clicking Edit inside mobile preview opens inline Edit mode');
       assert.strictEqual(container.querySelectorAll('[data-testid="profile-editor-view"]').length, 0, 'Separate ProfileEditorView must NOT replace profile card');
-      assert.ok(container.querySelector('[data-testid="inline-edit-toolbar"]'), 'Compact inline edit toolbar mounts');
+      assert.ok(container.querySelector('[data-testid="mobile-inline-edit-toolbar"]'), 'In-phone compact inline edit toolbar mounts');
       assert.strictEqual(
-        container.querySelector('[data-testid="profile-card-shell"]')?.getAttribute('data-editing'),
+        container.querySelector('[data-testid="mobile-preview-card-shell"]')?.getAttribute('data-editing'),
         'true',
-        'Original profile-card-shell enters inline editing mode'
+        'Mobile phone preview shell enters inline editing mode inside the phone frame'
       );
-      assert.ok(container.querySelector('#profile-scroll-panel'), 'Original profile scroll panel stays mounted on Edit');
-      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Mobile preview remains mounted when Edit opens from mobile');
+      assert.ok(container.querySelector('#profile-scroll-panel'), 'Desktop panel stays mounted and synchronized beside Phone Edit');
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Mobile scroll panel remains inside phone during Phone Edit');
       await React.act(async () => {
         const cancelFromMobileEdit = Array.from(
-          container.querySelector('[data-testid="inline-edit-toolbar"]')!.querySelectorAll('button')
+          container.querySelector('[data-testid="mobile-inline-edit-toolbar"]')!.querySelectorAll('button')
         ).find((b) => b.textContent?.trim() === 'Cancel');
         cancelFromMobileEdit?.click();
       });
-      assert.strictEqual(dom.window.location.search, '', 'Returns cleanly to Preview from Edit');
+      assert.strictEqual(
+        container.querySelector('[data-testid="mobile-preview-card-shell"]')?.getAttribute('data-editing'),
+        'false',
+        'Cancel inside phone returns cleanly to Mobile Preview'
+      );
 
-      // Clicking Share Profile INSIDE mobile preview opens Share workspace while keeping smartphone preview mounted
+      // Clicking Share Profile INSIDE mobile preview opens Share workspace INSIDE the right-side phone
       const mobileShareTrigger = Array.from(
         container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
       ).find((b) => (b.textContent || '').trim() === 'Share Profile') as HTMLButtonElement | undefined;
@@ -826,13 +829,24 @@ async function runTests() {
         mobileShareTrigger!.click();
         await new Promise((r) => setTimeout(r, 20));
       });
-      assert.strictEqual(dom.window.location.search, '?share=true', 'Clicking Share inside mobile preview opens Share mode');
-      assert.ok(container.querySelector('[data-testid="unified-share-workspace"]'), 'Share workspace opens from mobile preview Share click');
-      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Smartphone preview remains mounted beside Share workspace');
+      assert.ok(
+        container.querySelector('[data-testid="mobile-share-panel"] [data-testid="unified-share-workspace"]'),
+        'Share workspace opens inside the right-side phone'
+      );
+      assert.strictEqual(
+        container.querySelector('#mobile-profile-scroll-panel'),
+        null,
+        'Normal profile preview is replaced inside phone when Share opens inside phone'
+      );
       await React.act(async () => {
-        (container.querySelector('button[aria-label="Back to Profile"]') as HTMLButtonElement | null)?.click();
+        (container.querySelector('[data-testid="mobile-share-panel"] button[aria-label="Back to Profile"]') as HTMLButtonElement | null)?.click();
       });
-      assert.strictEqual(dom.window.location.search, '', 'Returns cleanly from Share back to Preview');
+      assert.strictEqual(
+        container.querySelector('[data-testid="mobile-share-panel"]'),
+        null,
+        'Back inside phone Share closes phone Share view'
+      );
+      assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Mobile profile preview restores after closing phone Share');
 
       // Owner Audience Controls (My Profile -> Public -> Connection -> My Profile) sync BOTH Desktop & Mobile
       const publicAudienceBtn = container.querySelector('[data-testid="audience-option-public"]') as HTMLButtonElement | null;

@@ -108,6 +108,11 @@ function PublicProfileClientInner({
 
   const isEditing = screenMode === 'edit' && effectiveIsOwner;
   const isSharing = screenMode === 'share';
+  const [phoneScreenMode, setPhoneScreenMode] = useState<'preview' | 'edit' | 'share'>('preview');
+  const [phoneSectionsOpen, setPhoneSectionsOpen] = useState(false);
+  const isPhoneEditing = phoneScreenMode === 'edit' && effectiveIsOwner;
+  const isPhoneSharing = phoneScreenMode === 'share';
+  const isAnyEditing = isEditing || isPhoneEditing;
   const [previewViewMode, setPreviewViewMode] = useState<'desktop' | 'mobile'>('desktop');
   const [audiencePreview, setAudiencePreview] = useState<ProfileAudience>('owner');
   const [visitorIsConnected, setVisitorIsConnected] = useState(Boolean(isConnected));
@@ -175,7 +180,7 @@ function PublicProfileClientInner({
     setCurrentDraft(profile);
   }, [profile]);
 
-  const resolvedActiveTheme: ProfileTheme = isEditing
+  const resolvedActiveTheme: ProfileTheme = isAnyEditing
     ? (editorActiveTheme && editorActiveTheme !== 'default'
       ? editorActiveTheme
       : liveProfile.theme && liveProfile.theme !== 'default'
@@ -302,7 +307,7 @@ function PublicProfileClientInner({
       updateActiveFromRoot(mobilePanel, mobilePanel.getBoundingClientRect().top);
     };
 
-    if (screenMode !== 'share') {
+    if (screenMode !== 'share' && !isPhoneSharing) {
       window.addEventListener('scroll', handleWindowScroll, { passive: true });
       profilePanel?.addEventListener('scroll', handlePanelScroll, { passive: true });
     }
@@ -313,7 +318,7 @@ function PublicProfileClientInner({
       profilePanel?.removeEventListener('scroll', handlePanelScroll);
       mobilePanel?.removeEventListener('scroll', handleMobilePanelScroll);
     };
-  }, [screenMode]);
+  }, [screenMode, isPhoneSharing]);
 
   const prevWidthRef = useRef<number | null>(null);
 
@@ -437,7 +442,7 @@ function PublicProfileClientInner({
       const offsetTop = elRect.top - panelRect.top + panel.scrollTop - 16;
       panel.scrollTo({ top: Math.max(0, offsetTop), behavior: 'smooth' });
 
-      if (isEditing) {
+      if (isAnyEditing) {
         const inputEl = targetEl.querySelector('input, textarea, select') as HTMLElement | null;
         if (inputEl) {
           setTimeout(() => inputEl.focus(), 250);
@@ -475,7 +480,7 @@ function PublicProfileClientInner({
             targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }
 
-          if (isEditing) {
+          if (isAnyEditing) {
             const inputEl = targetEl.querySelector('input, textarea, select') as HTMLElement | null;
             if (inputEl) {
               setTimeout(() => inputEl.focus(), 250);
@@ -538,11 +543,15 @@ function PublicProfileClientInner({
         setConfirmDiscard(false);
         setJustSavedFeedback(false);
         setEditPhonePeek('editor');
+        setPhoneScreenMode('preview');
+        setPhoneSectionsOpen(false);
       }
       if (safeMode !== 'share') {
         setSharePhonePeek(null);
       } else {
         setSharePhonePeek('editor');
+        setPhoneScreenMode('preview');
+        setPhoneSectionsOpen(false);
       }
       setScreenMode(safeMode);
     },
@@ -817,6 +826,8 @@ function PublicProfileClientInner({
 
       // If no dirty changes exist compared to baseline profile, no-op without sending request
       if (!isProfileDirty(payload, profile)) {
+        setPhoneScreenMode('preview');
+        setPhoneSectionsOpen(false);
         navigateScreenMode('preview', profile.slug || profile.id);
         return;
       }
@@ -829,6 +840,8 @@ function PublicProfileClientInner({
       const savedProfile = result.profile || payload;
       setProfile(savedProfile);
       setCurrentDraft(savedProfile);
+      setPhoneScreenMode('preview');
+      setPhoneSectionsOpen(false);
       navigateScreenMode('preview', savedProfile.slug || savedProfile.id || profile.slug || profile.id);
       try {
         localStorage.setItem(`avtive_profile_${savedProfile.slug || savedProfile.id}`, JSON.stringify(savedProfile));
@@ -959,27 +972,27 @@ function PublicProfileClientInner({
 
   const handlePhoneEditAction = () => {
     if (!effectiveIsOwner) return;
-    if (isEditing) {
-      setEditPhonePeek('editor');
-      if (typeof document !== 'undefined') {
-        const panelEl = document.getElementById('profile-scroll-panel');
-        panelEl?.scrollTo?.({ top: 0, behavior: 'smooth' });
-      }
-      return;
-    }
-    handleOpenEditMode();
+    setDesktopOpen(false);
+    setMobileOpen(false);
+    setPhoneSectionsOpen(false);
+    handleCloseSidebar();
+    setAudiencePreview('owner');
+    setConfirmDiscard(false);
+    setJustSavedFeedback(false);
+    setPhoneScreenMode('edit');
   };
 
   const handleOpenShareFromPhone = () => {
-    if (isEditing) {
+    if (isAnyEditing && hasUnsavedWork) {
       showToast('Click Done to finish editing before sharing.');
       return;
     }
-    if (isSharing) {
-      setIsQRModalOpen(true);
-      return;
-    }
-    handleOpenShareMode();
+    setDesktopOpen(false);
+    setMobileOpen(false);
+    setPhoneSectionsOpen(false);
+    handleCloseSidebar();
+    setShareTargetProfileId(profile.id);
+    setPhoneScreenMode('share');
   };
 
   const handleSelectTeamMember = (member: any) => {
@@ -1009,6 +1022,8 @@ function PublicProfileClientInner({
     setPreviewBackgroundTheme(null);
     setConfirmDiscard(false);
     setEditPhonePeek(null);
+    setPhoneScreenMode('preview');
+    setPhoneSectionsOpen(false);
     const baseline = savedBaseline || profile;
     const baselineTheme =
       baseline.theme && baseline.theme !== 'default' ? baseline.theme : 'editorial';
@@ -1036,6 +1051,8 @@ function PublicProfileClientInner({
   const handleOpenShareMode = () => {
     setDesktopOpen(false);
     setMobileOpen(false);
+    setPhoneSectionsOpen(false);
+    setPhoneScreenMode('preview');
     handleCloseSidebar();
     setShareTargetProfileId(profile.id);
     setSharePhonePeek('editor');
@@ -1049,19 +1066,19 @@ function PublicProfileClientInner({
 
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isEditing) {
+      if (isAnyEditing) {
         e.preventDefault();
         e.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isEditing]);
+  }, [isAnyEditing]);
 
   // Mobile best-effort flush on page hidden or mobile app backgrounding
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && isEditing) {
+      if (document.visibilityState === 'hidden' && isAnyEditing) {
         flushAutosave(undefined, { keepalive: true }).catch(() => { });
       }
     };
@@ -1071,7 +1088,35 @@ function PublicProfileClientInner({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handleVisibilityChange);
     };
-  }, [isEditing, flushAutosave]);
+  }, [isAnyEditing, flushAutosave]);
+
+  const handlePhoneSaveOnly = async () => {
+    try {
+      if (isUploadingAvatar || isUploadingCover) {
+        showToast('Please wait for image upload to complete before saving.');
+        return;
+      }
+      const result = await flushAutosave();
+      if (!result.ok) {
+        showToast(result.error || 'Failed to save changes. Please try again.');
+        return;
+      }
+      const freshProfile = result.profile || liveProfile;
+      const savedTheme =
+        freshProfile.theme && freshProfile.theme !== 'default'
+          ? freshProfile.theme
+          : resolvedActiveTheme;
+      setJustSavedFeedback(true);
+      setConfirmDiscard(false);
+      setProfile(freshProfile);
+      setCurrentDraft(freshProfile);
+      setActiveTheme(savedTheme);
+      showToast('Changes saved successfully!');
+    } catch (err: any) {
+      console.error('Update profile error:', err);
+      showToast(err?.message || 'Failed to save changes.');
+    }
+  };
 
   const handleSaveAndExit = async () => {
     try {
@@ -1096,6 +1141,8 @@ function PublicProfileClientInner({
       setPreviewBackgroundTheme(null);
       setConfirmDiscard(false);
       setEditPhonePeek(null);
+      setPhoneScreenMode('preview');
+      setPhoneSectionsOpen(false);
       setProfile(freshProfile);
       setCurrentDraft(freshProfile);
       setActiveTheme(savedTheme);
@@ -1112,50 +1159,52 @@ function PublicProfileClientInner({
     setProfile(fresh);
     if (fresh.theme && fresh.theme !== 'default') setActiveTheme(fresh.theme);
     setEditPhonePeek(null);
+    setPhoneScreenMode('preview');
+    setPhoneSectionsOpen(false);
     navigateScreenMode('preview', fresh.slug || fresh.id || profile.slug || profile.id);
     router.refresh();
   };
 
   const cardProfile = useMemo(() => {
-    const base = isEditing ? liveProfile : profile;
+    const base = isAnyEditing ? liveProfile : profile;
     return {
       ...base,
-      sectionVisibility: isEditing
+      sectionVisibility: isAnyEditing
         ? liveProfile.sectionVisibility || base.sectionVisibility
         : base.sectionVisibility,
-      sharingSettings: isEditing
+      sharingSettings: isAnyEditing
         ? liveProfile.sharingSettings || base.sharingSettings
         : base.sharingSettings,
-      connectionSettings: isEditing
+      connectionSettings: isAnyEditing
         ? liveProfile.connectionSettings ?? base.connectionSettings
         : base.connectionSettings,
-      fieldPrivacy: isEditing
+      fieldPrivacy: isAnyEditing
         ? liveProfile.fieldPrivacy ?? base.fieldPrivacy
         : base.fieldPrivacy,
-      sectionOrder: isEditing
+      sectionOrder: isAnyEditing
         ? liveProfile.sectionOrder || base.sectionOrder
         : base.sectionOrder,
-      savedBackgroundThemeIds: isEditing
+      savedBackgroundThemeIds: isAnyEditing
         ? liveProfile.savedBackgroundThemeIds ?? base.savedBackgroundThemeIds
         : base.savedBackgroundThemeIds,
       backgroundType: previewBackgroundTheme
         ? 'occasion'
-        : isEditing
+        : isAnyEditing
           ? liveProfile.backgroundType
           : base.backgroundType,
       activeBackgroundThemeId: previewBackgroundTheme
         ? previewBackgroundTheme.id
-        : isEditing
+        : isAnyEditing
           ? liveProfile.activeBackgroundThemeId
           : base.activeBackgroundThemeId,
       introductionMedia:
-        isEditing && liveProfile.introductionMedia !== undefined
+        isAnyEditing && liveProfile.introductionMedia !== undefined
           ? liveProfile.introductionMedia
           : base.introductionMedia,
       type: profileType,
       theme: resolvedActiveTheme
     };
-  }, [profile, isEditing, liveProfile, profileType, resolvedActiveTheme, previewBackgroundTheme]);
+  }, [profile, isAnyEditing, liveProfile, profileType, resolvedActiveTheme, previewBackgroundTheme]);
 
   const ownerProfiles = React.useMemo(() => {
     if (!effectiveIsOwner) return [];
@@ -1208,13 +1257,19 @@ function PublicProfileClientInner({
   const previewIsConnected =
     isPreviewMode && (effectiveIsOwner ? effectiveAudience === 'connection' : visitorIsConnected);
 
-  const phoneProfile = isSharing
-    ? sharePhoneProfile
-    : isEditing
-      ? cardProfile
-      : previewProfile;
-  const phoneCanEdit = isEditing ? effectiveIsOwner : isSharing ? false : previewCanEdit;
-  const phoneIsConnected = isEditing || isSharing ? false : previewIsConnected;
+  const phoneProfile =
+    isPhoneSharing || (isSharing && !isPhoneEditing)
+      ? sharePhoneProfile
+      : isPhoneEditing || isEditing
+        ? cardProfile
+        : previewProfile;
+  const phoneCanEdit =
+    isPhoneEditing || (isEditing && !isPhoneSharing)
+      ? effectiveIsOwner
+      : isPhoneSharing || isSharing
+        ? false
+        : previewCanEdit;
+  const phoneIsConnected = isAnyEditing || isSharing || isPhoneSharing ? false : previewIsConnected;
   const phoneThemeKey: ProfileTheme =
     phoneProfile.theme && phoneProfile.theme !== 'default'
       ? phoneProfile.theme
@@ -1222,29 +1277,31 @@ function PublicProfileClientInner({
   const phoneThemeConfig = getThemeConfig(phoneThemeKey);
   const phoneProfileType = normalizeProfileType(phoneProfile.type || profileType);
 
-  const activeModalProfile = isSharing
-    ? sharePhoneProfile
-    : isEditing
-      ? cardProfile
-      : previewProfile;
+  const activeModalProfile =
+    isPhoneSharing || isSharing
+      ? sharePhoneProfile
+      : isAnyEditing
+        ? cardProfile
+        : previewProfile;
 
   const desktopBgSource =
     isSharing && effectiveIsOwner
       ? selectedShareBaseProfile
-      : isPreviewMode
+      : isPreviewMode && !isPhoneEditing
         ? previewProfile
         : cardProfile;
   const hasCustomBackgroundMode =
     resolveBackgroundMode({
       ...desktopBgSource,
-      ...(isEditing && previewBackgroundTheme
+      ...(isAnyEditing && previewBackgroundTheme
         ? { backgroundType: 'occasion', activeBackgroundThemeId: previewBackgroundTheme.id }
         : {}),
     }) !== 'default';
   const phoneHasCustomBackground =
+    !isPhoneSharing &&
     resolveBackgroundMode({
       ...phoneProfile,
-      ...(isEditing && previewBackgroundTheme
+      ...(isAnyEditing && previewBackgroundTheme
         ? { backgroundType: 'occasion', activeBackgroundThemeId: previewBackgroundTheme.id }
         : {}),
     }) !== 'default';
@@ -1265,84 +1322,257 @@ function PublicProfileClientInner({
 
   const persistentMobilePreview = (
     <div className="w-full h-full flex-1 flex flex-col min-h-0 relative overflow-hidden">
-      {/* Original Mobile Site Header inside Phone Frame */}
-      <div className="shrink-0 z-40 w-full">
-        <HeaderNav
-          currentProfile={phoneProfile}
-          profileType={phoneProfileType}
-          onSelectProfileType={handleSelectProfileTypeNav}
-          onOpenMyCard={() => handleSelectProfileTypeNav('individual')}
-          canEdit={phoneCanEdit}
-          isEditing={false}
-          isSharing={false}
-          onOpenEdit={phoneCanEdit ? handlePhoneEditAction : undefined}
-          onOpenShare={handleOpenShareFromPhone}
-          isDark={isDark}
-          onToggleTheme={handleToggleTheme}
-          theme={phoneThemeConfig}
-          session={phoneCanEdit ? currentUser : null}
-          onLogout={phoneCanEdit ? handleLogout : undefined}
-        />
-      </div>
-
-      {/* Original Scrollable Smartphone Profile Viewport */}
-      <div
-        className={`relative flex-1 min-h-0 w-full flex flex-col overflow-hidden ${phoneHasCustomBackground ? 'bg-transparent' : phoneThemeConfig.pageBg
-          }`}
-      >
-        {phoneHasCustomBackground && (
-          <ProfileBackgroundLayer
-            profile={phoneProfile}
-            overrideOccasionThemeId={isEditing ? previewBackgroundTheme?.id : undefined}
-            contained={true}
-          />
-        )}
+      {isPhoneSharing ? (
         <div
-          id="mobile-profile-scroll-panel"
-          className={`relative z-10 flex-1 w-full min-h-0 overflow-y-auto overscroll-contain transition-all duration-300 smooth-scroll-container ${phoneHasCustomBackground ? 'p-2.5' : ''
-            }`}
+          id="mobile-share-scroll-panel"
+          data-testid="mobile-share-panel"
+          className="relative z-10 flex-1 w-full min-h-0 overflow-y-auto overscroll-contain bg-zinc-50 dark:bg-black"
         >
-          <div
-            data-testid="mobile-preview-card-shell"
-            className={`w-full mx-auto transition-all duration-300 ${phoneHasCustomBackground
-              ? `rounded-2xl border shadow-lg ${phoneThemeConfig.cardBorder} ${phoneThemeConfig.cardBg} overflow-clip`
-              : phoneThemeConfig.cardBg
-              }`}
-          >
-            {effectiveIsOwner && !isSharing && phoneProfile.profileVisibility === 'private' && (
-              <div className="px-3 py-1.5 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-center text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">
-                Private profile — Visitors see your name only
-              </div>
-            )}
-            <AvtiveDigitalCard
-              profile={phoneProfile}
-              userProfiles={ownerProfiles}
-              canEdit={phoneCanEdit}
-              livePreviewOnly={isEditing}
-              isEditing={false}
-              onPreviewBackgroundTheme={isEditing ? setPreviewBackgroundTheme : undefined}
-              isConnected={phoneIsConnected}
-              onDraftChange={handleDraftChange}
-              onOpenEdit={phoneCanEdit ? handlePhoneEditAction : undefined}
-              onCancelEdit={handleCancelEdit}
-              onSaveEdits={phoneCanEdit ? handleSaveEdits : undefined}
-              onSavePartial={phoneCanEdit ? handleSavePartial : undefined}
-              onSaveContact={() => handleSaveContact(phoneProfile)}
-              onOpenShare={handleOpenShareFromPhone}
-              onOpenConnect={() => setIsConnectModalOpen(true)}
-              onOpenQRModal={() => setIsQRModalOpen(true)}
-              onOpenResumeModal={() => setIsResumeModalOpen(true)}
-              onSelectProject={(project) => setSelectedProject(project)}
-              onSelectTeamMember={handleSelectTeamMember}
-              onViewCompany={(cid) => handleViewCompany(cid, true)}
-              isDark={isDark}
+          {effectiveIsOwner ? (
+            <UnifiedShareWorkspace
+              isOpen={true}
+              onClose={() => setPhoneScreenMode('preview')}
               viewMode="mobile"
-              activeSection={activeTabSection}
-              onSelectSection={(sec) => handleSectionSelect(sec, true)}
+              profile={profile}
+              userProfiles={ownerProfiles}
+              selectedProfileId={shareTargetProfileId}
+              onSelectProfileId={setShareTargetProfileId}
+              draftSelectionsByProfile={shareDraftSelections}
+              onUpdateDraftSelection={(pid, fields) =>
+                setShareDraftSelections((prev) => ({ ...prev, [pid]: fields }))
+              }
+              draftPresetByProfile={shareDraftPresets}
+              onUpdateDraftPreset={(pid, preset) =>
+                setShareDraftPresets((prev) => ({ ...prev, [pid]: preset }))
+              }
+              isDark={isDark}
+              onAuthRequired={() => setCurrentUser(null)}
+              onSwitchToPublicShare={() => {
+                if (currentOwnerKey) setInvalidatedOwnerKey(currentOwnerKey);
+                setCurrentUser(null);
+              }}
+              onCopySuccess={() => showToast('Secure link copied!')}
+              onUpdateProfile={(updated) => {
+                setUpdatedProfilesById((prev) => ({ ...prev, [updated.id]: updated }));
+                if (updated.id === profile.id) {
+                  setProfile(updated);
+                  setCurrentDraft(updated);
+                  updateProfilePartial(updated);
+                }
+              }}
+            />
+          ) : (
+            <VisitorPublicShareView
+              profile={profile}
+              onClose={() => setPhoneScreenMode('preview')}
+              viewMode="mobile"
+              onCopySuccess={() => showToast('Public profile link copied!')}
+            />
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Original Mobile Site Header inside Phone Frame */}
+          <div className="shrink-0 z-40 w-full">
+            <HeaderNav
+              currentProfile={phoneProfile}
+              profileType={phoneProfileType}
+              onSelectProfileType={handleSelectProfileTypeNav}
+              onOpenMyCard={() => handleSelectProfileTypeNav('individual')}
+              canEdit={phoneCanEdit}
+              isEditing={isPhoneEditing}
+              isSharing={false}
+              showEditActionsInHeader={false}
+              onOpenEdit={phoneCanEdit ? handlePhoneEditAction : undefined}
+              onOpenShare={handleOpenShareFromPhone}
+              isDark={isDark}
+              onToggleTheme={handleToggleTheme}
+              theme={phoneThemeConfig}
+              isMobilePreview={true}
+              session={phoneCanEdit ? currentUser : null}
+              onLogout={phoneCanEdit ? handleLogout : undefined}
+              onToggleSections={() => setPhoneSectionsOpen((v) => !v)}
             />
           </div>
-        </div>
-      </div>
+
+          {/* In-Phone Compact Editing Toolbar */}
+          {isPhoneEditing && (
+            <div
+              data-testid="mobile-inline-edit-toolbar"
+              aria-label="Mobile Edit Profile Controls"
+              className={`w-full border-b ${phoneThemeConfig.divider} ${phoneThemeConfig.headerBg} backdrop-blur-md shrink-0 z-30`}
+            >
+              <div className="px-2.5 py-1.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToolbarCancelClick}
+                    disabled={isSaving}
+                    className={`min-h-[30px] px-2 rounded-lg text-[11px] font-semibold ${phoneThemeConfig.textSecondary} hover:opacity-90 border ${phoneThemeConfig.cardBorder} ${phoneThemeConfig.cardBg} transition-colors cursor-pointer disabled:opacity-50 shrink-0`}
+                  >
+                    Cancel
+                  </button>
+
+                  <div className="min-w-0 flex items-center gap-1 text-[10px]">
+                    <span className="font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-black shrink-0">
+                      Edit
+                    </span>
+                    {autosaveStatus === 'saving' ? (
+                      <span className="font-medium text-amber-600 dark:text-amber-400 truncate">Saving...</span>
+                    ) : autosaveStatus === 'error' ? (
+                      <span className="font-medium text-rose-600 dark:text-rose-400 truncate">Retry</span>
+                    ) : isDirty ? (
+                      <span className={`font-medium ${phoneThemeConfig.textMuted} truncate`}>Unsaved</span>
+                    ) : (
+                      <span className="font-medium text-emerald-600 dark:text-emerald-400 truncate">Saved</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handlePhoneSaveOnly}
+                      disabled={isSaving}
+                      className={`min-h-[30px] px-2 rounded-lg border ${phoneThemeConfig.cardBorder} ${phoneThemeConfig.cardBg} ${phoneThemeConfig.textPrimary} text-[11px] font-semibold hover:opacity-90 cursor-pointer disabled:opacity-50`}
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveAndExit}
+                      disabled={isSaving}
+                      className={`min-h-[30px] px-2.5 rounded-lg ${phoneThemeConfig.btnPrimary} text-[11px] font-bold hover:opacity-90 cursor-pointer disabled:opacity-50 flex items-center gap-1`}
+                    >
+                      {isSaving ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : justSavedFeedback ? (
+                        <Check className="w-3 h-3" />
+                      ) : null}
+                      <span>Done</span>
+                    </button>
+                  </div>
+                </div>
+
+                {confirmDiscard && (
+                  <div
+                    data-testid="mobile-confirm-discard-bar"
+                    className={`px-2.5 py-1.5 rounded-lg border ${phoneThemeConfig.cardBorder} ${phoneThemeConfig.subCardBg} flex items-center justify-between gap-2 text-[11px]`}
+                  >
+                    <span className={`font-semibold ${phoneThemeConfig.textPrimary}`}>
+                      Discard changes?
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDiscard(false)}
+                        className={`px-2 py-1 rounded-md text-[10px] font-semibold border ${phoneThemeConfig.cardBorder} ${phoneThemeConfig.cardBg} ${phoneThemeConfig.textPrimary} cursor-pointer`}
+                      >
+                        Keep editing
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmDiscard}
+                        className="px-2 py-1 rounded-md text-[10px] font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                      >
+                        Discard
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* In-Phone Scoped Sections Navigation Drawer */}
+          {phoneSectionsOpen && (
+            <div className="absolute inset-0 z-50 overflow-hidden">
+              <div
+                onClick={() => setPhoneSectionsOpen(false)}
+                className="absolute inset-0 bg-black/45 cursor-pointer"
+              />
+              <div className="absolute inset-x-0 bottom-0 max-h-[82%] rounded-t-2xl shadow-2xl overflow-hidden bg-white dark:bg-zinc-950">
+                <DesktopProfileSidebar
+                  onClose={() => setPhoneSectionsOpen(false)}
+                  onSelectSection={(sectionKey) => {
+                    setPhoneSectionsOpen(false);
+                    handleSectionSelect(sectionKey, true);
+                  }}
+                  isPublicView={!isPhoneEditing}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Original Scrollable Smartphone Profile Viewport */}
+          <div
+            className={`relative flex-1 min-h-0 w-full flex flex-col overflow-hidden ${phoneHasCustomBackground ? 'bg-transparent' : phoneThemeConfig.pageBg
+              }`}
+          >
+            {phoneHasCustomBackground && (
+              <ProfileBackgroundLayer
+                profile={phoneProfile}
+                overrideOccasionThemeId={isAnyEditing ? previewBackgroundTheme?.id : undefined}
+                contained={true}
+              />
+            )}
+            <div
+              id="mobile-profile-scroll-panel"
+              onClick={() => {
+                if (phoneSectionsOpen) setPhoneSectionsOpen(false);
+              }}
+              className={`relative z-10 flex-1 w-full min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain transition-all duration-300 smooth-scroll-container ${phoneHasCustomBackground ? 'p-2.5' : ''
+                }`}
+            >
+              <div
+                data-testid="mobile-preview-card-shell"
+                data-editing={isPhoneEditing ? 'true' : 'false'}
+                className={`w-full mx-auto transition-all duration-300 ${phoneHasCustomBackground
+                  ? `rounded-2xl border shadow-lg ${phoneThemeConfig.cardBorder} ${phoneThemeConfig.cardBg} overflow-clip`
+                  : phoneThemeConfig.cardBg
+                  }`}
+              >
+                {effectiveIsOwner && !isSharing && phoneProfile.profileVisibility === 'private' && (
+                  <div className="px-3 py-1.5 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-center text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">
+                    Private profile — Visitors see your name only
+                  </div>
+                )}
+                <AvtiveDigitalCard
+                  profile={phoneProfile}
+                  userProfiles={ownerProfiles}
+                  canEdit={phoneCanEdit}
+                  livePreviewOnly={isEditing && !isPhoneEditing}
+                  isEditing={isPhoneEditing}
+                  onPreviewBackgroundTheme={isAnyEditing ? setPreviewBackgroundTheme : undefined}
+                  onShowToast={showToast}
+                  isConnected={phoneIsConnected}
+                  onDraftChange={handleDraftChange}
+                  onOpenEdit={phoneCanEdit ? handlePhoneEditAction : undefined}
+                  onCancelEdit={handleCancelEdit}
+                  onSaveEdits={phoneCanEdit ? handleSaveEdits : undefined}
+                  onSavePartial={phoneCanEdit ? handleSavePartial : undefined}
+                  onSaveContact={() => handleSaveContact(phoneProfile)}
+                  onOpenShare={handleOpenShareFromPhone}
+                  onOpenConnect={() => setIsConnectModalOpen(true)}
+                  onOpenQRModal={() => setIsQRModalOpen(true)}
+                  onOpenResumeModal={() => setIsResumeModalOpen(true)}
+                  onSelectProject={(project) => setSelectedProject(project)}
+                  onSelectTeamMember={handleSelectTeamMember}
+                  onViewCompany={(cid) => handleViewCompany(cid, true)}
+                  isDark={isDark}
+                  viewMode="mobile"
+                  activeSection={activeTabSection}
+                  onSelectSection={(sec) => handleSectionSelect(sec, true)}
+                  onToggleSections={() => setPhoneSectionsOpen((v) => !v)}
+                  onToggleSectionsDrawer={() => setPhoneSectionsOpen((v) => !v)}
+                  onToggleMobileSections={() => setPhoneSectionsOpen((v) => !v)}
+                  isSectionsDrawerOpen={phoneSectionsOpen}
+                  isMobileSectionsOpen={phoneSectionsOpen}
+                />
+              </div>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 
@@ -1558,7 +1788,7 @@ function PublicProfileClientInner({
       {showWallpaperLayer && (
         <ProfileBackgroundLayer
           profile={desktopBgSource}
-          overrideOccasionThemeId={isEditing ? previewBackgroundTheme?.id : undefined}
+          overrideOccasionThemeId={isAnyEditing ? previewBackgroundTheme?.id : undefined}
           contained={true}
         />
       )}
@@ -1743,16 +1973,23 @@ function PublicProfileClientInner({
             isEditing ? 'Back to Editor' : isSharing ? 'Back to Share' : 'Back to Desktop'
           }
           mobileActiveView={
-            isEditing
-              ? (editPhonePeek ?? 'editor')
-              : isSharing
-                ? (sharePhonePeek ?? 'editor')
-                : previewViewMode === 'mobile'
-                  ? 'preview'
-                  : 'editor'
+            isPhoneEditing || isPhoneSharing
+              ? 'preview'
+              : isEditing
+                ? (editPhonePeek ?? 'editor')
+                : isSharing
+                  ? (sharePhonePeek ?? 'editor')
+                  : previewViewMode === 'mobile'
+                    ? 'preview'
+                    : 'editor'
           }
           onMobileActiveViewChange={(view) => {
-            if (isEditing) {
+            if (isPhoneEditing && view === 'editor') {
+              if (isEditing) setEditPhonePeek('editor');
+              else setPhoneScreenMode('preview');
+            } else if (isPhoneSharing && view === 'editor') {
+              setPhoneScreenMode('preview');
+            } else if (isEditing) {
               setEditPhonePeek(view);
             } else if (isSharing) {
               setSharePhonePeek(view);
@@ -1804,7 +2041,7 @@ function PublicProfileClientInner({
           profile={activeModalProfile}
         />
       )}
-      {!isEditing && Boolean(effectiveIsOwner || currentUser) && (
+      {!isAnyEditing && Boolean(effectiveIsOwner || currentUser) && (
         <OwnerBottomNav
           profileHref={`/profile/${profile.slug || profile.id}`}
         />

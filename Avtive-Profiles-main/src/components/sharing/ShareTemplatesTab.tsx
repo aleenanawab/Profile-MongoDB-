@@ -27,6 +27,10 @@ interface ShareTemplatesTabProps {
   profile: ProfileData;
   activeTemplateId?: string;
   currentSelectedFields: string[];
+  templates?: ShareTemplateRecord[];
+  templatesLoading?: boolean;
+  templatesLoaded?: boolean;
+  onTemplatesChange?: React.Dispatch<React.SetStateAction<ShareTemplateRecord[]>>;
   isAuthRequired?: boolean;
   onAuthRequired?: () => void;
   onApplyTemplate: (template: ShareTemplateRecord) => void;
@@ -38,14 +42,28 @@ export function ShareTemplatesTab({
   profile,
   activeTemplateId,
   currentSelectedFields,
+  templates: externalTemplates,
+  templatesLoading: externalTemplatesLoading,
+  templatesLoaded: externalTemplatesLoaded,
+  onTemplatesChange,
   isAuthRequired = false,
   onAuthRequired,
   onApplyTemplate,
   onQuickQrAction,
   onQuickDownloadCardPdf
 }: ShareTemplatesTabProps) {
-  const [templates, setTemplates] = useState<ShareTemplateRecord[]>(BUILT_IN_TEMPLATES);
-  const [isLoading, setIsLoading] = useState(true);
+  const [localTemplates, setLocalTemplates] = useState<ShareTemplateRecord[]>(BUILT_IN_TEMPLATES);
+  const [localIsLoading, setIsLoading] = useState(true);
+  const templates = externalTemplates ?? localTemplates;
+  const isLoading = externalTemplates !== undefined ? Boolean(externalTemplatesLoading) : localIsLoading;
+  const setTemplates: React.Dispatch<React.SetStateAction<ShareTemplateRecord[]>> = (updater) => {
+    if (onTemplatesChange) {
+      onTemplatesChange(updater);
+    }
+    if (externalTemplates === undefined) {
+      setLocalTemplates(updater);
+    }
+  };
   const onAuthRequiredRef = React.useRef(onAuthRequired);
   React.useEffect(() => {
     onAuthRequiredRef.current = onAuthRequired;
@@ -77,6 +95,14 @@ export function ShareTemplatesTab({
         cancelled = true;
       };
     }
+    if (externalTemplates !== undefined && externalTemplatesLoaded) {
+      Promise.resolve().then(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     Promise.resolve().then(() => {
       if (!cancelled) setIsLoading(true);
     });
@@ -95,7 +121,11 @@ export function ShareTemplatesTab({
           return;
         }
         if (ok && Array.isArray(data.templates)) {
-          setTemplates(data.templates);
+          if (onTemplatesChange) {
+            onTemplatesChange(data.templates);
+          } else {
+            setLocalTemplates(data.templates);
+          }
         }
       })
       .catch(() => {
@@ -107,7 +137,7 @@ export function ShareTemplatesTab({
     return () => {
       cancelled = true;
     };
-  }, [isAuthRequired]);
+  }, [isAuthRequired, externalTemplates !== undefined, externalTemplatesLoaded, onTemplatesChange]);
 
   const handleCreateCustom = async (e: React.FormEvent) => {
     e.preventDefault();

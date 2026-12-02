@@ -21,7 +21,8 @@ const testFiles = [
   'tests/background-and-media-features.test.ts',
   'tests/phase1-sharing-system.test.ts',
   'tests/phase2-editor-redesign.test.tsx',
-  'tests/share-history-and-p1-p2-p3.test.tsx'
+  'tests/share-history-and-p1-p2-p3.test.tsx',
+  'tests/mobile-sharing-templates-settings.test.tsx'
 ];
 
 console.log('\n===============================================================');

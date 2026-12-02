@@ -3,11 +3,10 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { SlidersHorizontal, Palette, Edit3, History, Check, AlertCircle, Loader2, Sparkles } from 'lucide-react';
-import { ProfileData, ProfileTheme, SharingSettings, UserSession } from '@/types/profile';
+import { ProfileData, ProfileTheme, UserSession } from '@/types/profile';
 import { AvtivePlatformHeader } from '@/components/layout/AvtivePlatformHeader';
 import { OwnerBottomNav } from '@/components/layout/OwnerBottomNav';
 import { ProfileVisibilityCard } from '@/components/editor/ProfileVisibilityCard';
-import { ConnectionPermissionsCard } from '@/components/editor/ConnectionPermissionsCard';
 
 interface SettingsPageClientProps {
   profiles: ProfileData[];
@@ -84,7 +83,7 @@ export function SettingsPageClient({ profiles: initialProfiles, user }: Settings
               Profile Settings & Privacy
             </h1>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">
-              Manage profile visibility, connection permissions, and card appearance layers.
+              Manage profile visibility and card appearance layers.
             </p>
           </div>
 
@@ -126,14 +125,6 @@ export function SettingsPageClient({ profiles: initialProfiles, user }: Settings
             <ProfileVisibilityCard
               value={activeProfile.profileVisibility === 'private' ? 'private' : 'public'}
               onChange={(val) => void persistPatch('Profile visibility', { profileVisibility: val })}
-            />
-
-            <ConnectionPermissionsCard
-              profile={activeProfile}
-              defaultOpen
-              onChangeConnectionSettings={(next: SharingSettings) =>
-                void persistPatch('Connection permissions', { connectionSettings: next })
-              }
             />
 
             <section className="rounded-2xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-4 sm:p-5 space-y-3">

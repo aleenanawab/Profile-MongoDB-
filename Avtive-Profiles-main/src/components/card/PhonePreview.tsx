@@ -28,8 +28,8 @@ interface PhonePreviewProps {
   onSelectSection?: (sectionKey: string, fieldKey?: string) => void;
 }
 
-export function PhonePreview({ 
-  profile, 
+export function PhonePreview({
+  profile,
   userProfiles,
   isDark = false,
   canEdit = false,
@@ -51,10 +51,10 @@ export function PhonePreview({
   onSelectSection
 }: PhonePreviewProps) {
   return (
-    <div className="w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] flex flex-col items-center select-none box-border">
+    <div className="w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] flex flex-col items-center select-none box-border">
       {/* Phone Header Label */}
       {!hideHeaderLabel && (
-        <div 
+        <div
           className="w-full flex items-center justify-between pb-2 px-3 text-xs font-bold text-slate-500 dark:text-zinc-400 transition-all"
         >
           <span className="flex items-center gap-1.5 uppercase tracking-wider text-[11px] truncate font-mono">
@@ -69,13 +69,13 @@ export function PhonePreview({
       )}
 
       {/* Realistic Standard Smartphone Chassis (Responsive viewport-adaptive) */}
-      <div 
-        className="relative w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] h-[min(667px,calc(100dvh-2.5rem))] rounded-[32px] sm:rounded-[40px] p-2 sm:p-2.5 bg-gradient-to-b from-[#222736] via-[#141824] to-[#0A0D15] shadow-2xl shadow-black/80 ring-1 ring-white/15 border border-white/10 flex flex-col transition-all overflow-hidden shrink-0 box-border"
+      <div
+        className="relative w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] h-[min(667px,calc(100dvh-2.5rem))] rounded-[28px] sm:rounded-[40px] p-1.5 sm:p-2.5 bg-gradient-to-b from-[#222736] via-[#141824] to-[#0A0D15] shadow-2xl shadow-black/80 ring-1 ring-white/15 border border-white/10 flex flex-col transition-all overflow-hidden shrink-0 box-border"
       >
-        
+
         {/* Internal Screen Frame */}
         <div className="relative w-full h-full rounded-[32px] overflow-hidden bg-white dark:bg-[#0E1528] flex flex-col border border-black/40 select-text">
-          
+
           {/* iOS Status Bar */}
           <div className="relative z-30 flex items-center justify-between px-5 pt-2 pb-1 text-[11px] font-semibold text-slate-800 dark:text-white select-none bg-transparent shrink-0">
             <span className="tabular-nums font-mono text-[11px]">9:41</span>
@@ -105,12 +105,12 @@ export function PhonePreview({
               onOpenEdit={onOpenEdit}
               onCancelEdit={onCancelEdit}
               onSaveEdits={onSaveEdits}
-              onSaveContact={onSaveContact || (() => {})}
-              onOpenShare={onOpenShare || (() => {})}
-              onOpenConnect={onOpenConnect || (() => {})}
-              onOpenQRModal={onOpenQRModal || (() => {})}
-              onOpenResumeModal={onOpenResumeModal || (() => {})}
-              onSelectProject={onSelectProject || (() => {})}
+              onSaveContact={onSaveContact || (() => { })}
+              onOpenShare={onOpenShare || (() => { })}
+              onOpenConnect={onOpenConnect || (() => { })}
+              onOpenQRModal={onOpenQRModal || (() => { })}
+              onOpenResumeModal={onOpenResumeModal || (() => { })}
+              onSelectProject={onSelectProject || (() => { })}
               onSelectTeamMember={onSelectTeamMember}
               onViewCompany={onViewCompany}
               isDark={isDark}

@@ -569,11 +569,11 @@ export function ServicesSection({
       </div>
 
       <div className="grid grid-cols-1 @md:grid-cols-2 gap-3" onClick={(e) => isEditing && e.stopPropagation()}>
-        {visibleServices.map((service) => {
+        {visibleServices.map((service, idx) => {
           const isServiceVisible = service.visible !== false;
           return (
           <div
-            key={service.id}
+            key={service.id || `service-${idx}`}
             className={`min-w-0 p-4 rounded-xl border space-y-2 shadow-xs transition-all ${
               !isServiceVisible
                 ? 'border-dashed border-amber-500/45 bg-amber-500/[0.04] opacity-70'

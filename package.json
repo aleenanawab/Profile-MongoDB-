@@ -8,5 +8,8 @@
     "start": "npm --prefix Avtive-Profiles-main run start",
     "lint": "npm --prefix Avtive-Profiles-main run lint",
     "test": "npm --prefix Avtive-Profiles-main test"
+  },
+  "dependencies": {
+    "nodemon": "^3.1.14"
   }
 }

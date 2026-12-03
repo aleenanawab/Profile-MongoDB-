@@ -43,6 +43,45 @@ interface ProfileIntroductionMediaProps {
   onOpenEdit?: () => void;
 }
 
+const MAX_INTRO_VIDEO_SIZE_BYTES = 25 * 1024 * 1024;
+const DIRECT_CLOUDINARY_VIDEO_THRESHOLD_BYTES = 4 * 1024 * 1024;
+const ALLOWED_INTRO_VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov'];
+const ALLOWED_INTRO_VIDEO_MIMES = [
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/mov',
+  'video/x-quicktime',
+  'video/x-m4v'
+];
+
+export function validateVideoIntroFile(file: {
+  name?: string;
+  type?: string;
+  size: number;
+}): { valid: boolean; error?: string } {
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return { valid: false, error: 'Selected video file is empty.' };
+  }
+  if (file.size > MAX_INTRO_VIDEO_SIZE_BYTES) {
+    return { valid: false, error: 'Video size exceeds 25MB limit. Please choose a shorter clip.' };
+  }
+  const cleanMime = (file.type || '').split(';')[0].trim().toLowerCase();
+  const cleanName = (file.name || '').toLowerCase();
+  const hasAllowedExt = ALLOWED_INTRO_VIDEO_EXTENSIONS.some((ext) => cleanName.endsWith(ext));
+  const hasAllowedMime = ALLOWED_INTRO_VIDEO_MIMES.includes(cleanMime);
+  const isGenericBinaryMime = !cleanMime || cleanMime === 'application/octet-stream';
+
+  if (hasAllowedMime || (isGenericBinaryMime && hasAllowedExt) || (hasAllowedExt && cleanMime.startsWith('video/'))) {
+    return { valid: true };
+  }
+
+  return {
+    valid: false,
+    error: 'Unsupported video format. Please upload MP4, WebM, or MOV.'
+  };
+}
+
 // ── Provider URL Parsers & Embed Generators ──────────────────────────────────
 export function parseExternalVideoUrl(rawUrl: string): {
   provider: ExternalMediaProvider;
@@ -52,8 +91,8 @@ export function parseExternalVideoUrl(rawUrl: string): {
 } {
   const url = rawUrl.trim();
 
-  // YouTube: youtube.com/watch?v=ID, youtu.be/ID, youtube.com/shorts/ID, youtube.com/embed/ID
-  const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
+  // YouTube: youtube.com/watch?v=ID, youtu.be/ID, youtube.com/shorts/ID, youtube.com/live/ID, youtube.com/embed/ID
+  const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
   if (ytMatch && ytMatch[1]) {
     const id = ytMatch[1];
     return {
@@ -76,8 +115,8 @@ export function parseExternalVideoUrl(rawUrl: string): {
     };
   }
 
-  // Instagram: instagram.com/reel/ID or instagram.com/p/ID
-  const igMatch = url.match(/instagram\.com\/(?:reel|p)\/([a-zA-Z0-9_-]+)/i);
+  // Instagram: instagram.com/reel/ID, instagram.com/reels/ID, or instagram.com/p/ID
+  const igMatch = url.match(/instagram\.com\/(?:reels?|p)\/([a-zA-Z0-9_-]+)/i);
   if (igMatch && igMatch[1]) {
     const id = igMatch[1];
     return {
@@ -160,8 +199,13 @@ export function ProfileIntroductionMediaSection({
   const [audioDuration, setAudioDuration] = useState(0);
   const audioElementRef = useRef<HTMLAudioElement | null>(null);
 
-  // Lazy playback state for external video embed
+  // Lazy playback & error state for external/direct video
   const [isPlayingExternal, setIsPlayingExternal] = useState(false);
+  const [videoPlaybackError, setVideoPlaybackError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setVideoPlaybackError(null);
+  }, [media?.url]);
 
   // Cleanup object URLs on unmount
   useEffect(() => {
@@ -258,10 +302,12 @@ export function ProfileIntroductionMediaSection({
   // Video file selection
   const handleVideoFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
-    if (file.size > 25 * 1024 * 1024) {
-      setErrorMessage('Video size exceeds 25MB limit. Please choose a shorter clip.');
+    const validation = validateVideoIntroFile(file);
+    if (!validation.valid) {
+      setErrorMessage(validation.error || 'Invalid video file.');
       return;
     }
 
@@ -294,6 +340,9 @@ export function ProfileIntroductionMediaSection({
       formData.append('bucket', 'media');
       formData.append('target', 'profiles');
       formData.append('field', 'introductionMedia');
+      if (profile.id) {
+        formData.append('profileId', profile.id);
+      }
 
       const res = await fetch('/api/upload', {
         method: 'POST',
@@ -317,6 +366,9 @@ export function ProfileIntroductionMediaSection({
         type: 'voice',
         url: permanentUrl,
         publicId,
+        provider: 'upload',
+        embedUrl: '',
+        thumbnailUrl: '',
         duration: recordingSeconds || 15,
         title: 'Voice Introduction',
         createdAt: new Date().toISOString()
@@ -340,37 +392,107 @@ export function ProfileIntroductionMediaSection({
   // Save Video Introduction
   const handleSaveVideoIntro = async () => {
     if (!videoFile) return;
+
+    const validation = validateVideoIntroFile(videoFile);
+    if (!validation.valid) {
+      setErrorMessage(validation.error || 'Invalid video file.');
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMessage(null);
 
     try {
-      const formData = new FormData();
-      formData.append('file', videoFile);
-      formData.append('target', 'profiles');
-      formData.append('field', 'introductionMedia');
+      let permanentUrl = '';
+      let publicId: string | undefined;
 
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData
-      });
+      if (videoFile.size > DIRECT_CLOUDINARY_VIDEO_THRESHOLD_BYTES) {
+        // Request authenticated Cloudinary signature for >4MB videos so uploads up to 25MB
+        // do not fail against serverless function request body limits.
+        const signRes = await fetch('/api/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'sign-video',
+            bucket: 'media',
+            field: 'introductionMedia',
+            profileId: profile.id || profile.slug,
+            filename: videoFile.name,
+            mimeType: videoFile.type,
+            size: videoFile.size
+          })
+        });
 
-      const { data } = await safeParseJsonResponse(res);
-      if (!res.ok) {
-        throw new Error(
-          resolveApiErrorMessage(res, data, `Upload failed with status ${res.status}`)
-        );
+        const { data: signData } = await safeParseJsonResponse(signRes);
+        if (!signRes.ok || !signData?.uploadUrl || !signData?.params) {
+          throw new Error(
+            resolveApiErrorMessage(signRes, signData, `Upload preparation failed (${signRes.status}).`)
+          );
+        }
+
+        const directFormData = new FormData();
+        directFormData.append('file', videoFile);
+        directFormData.append('api_key', String(signData.params.api_key));
+        directFormData.append('timestamp', String(signData.params.timestamp));
+        directFormData.append('signature', String(signData.params.signature));
+        directFormData.append('folder', String(signData.params.folder));
+        directFormData.append('public_id', String(signData.params.public_id));
+        directFormData.append('overwrite', String(signData.params.overwrite || 'true'));
+
+        const directRes = await fetch(String(signData.uploadUrl), {
+          method: 'POST',
+          body: directFormData
+        });
+        const { data: directData } = await safeParseJsonResponse(directRes);
+        if (!directRes.ok) {
+          const cloudErr =
+            (directData && typeof directData === 'object' && 'error' in directData && typeof (directData as any).error === 'object'
+              ? (directData as any).error?.message
+              : null) ||
+            resolveApiErrorMessage(directRes, directData, `Video upload failed with status ${directRes.status}`);
+          throw new Error(cloudErr);
+        }
+
+        permanentUrl = String(directData?.secure_url || directData?.url || '');
+        publicId = typeof directData?.public_id === 'string' ? directData.public_id : undefined;
+      } else {
+        const formData = new FormData();
+        formData.append('file', videoFile);
+        formData.append('bucket', 'media');
+        formData.append('target', 'profiles');
+        formData.append('field', 'introductionMedia');
+        if (profile.id || profile.slug) {
+          formData.append('profileId', profile.id || profile.slug);
+        }
+
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData
+        });
+
+        const { data } = await safeParseJsonResponse(res);
+        if (!res.ok) {
+          throw new Error(
+            resolveApiErrorMessage(res, data, `Upload failed with status ${res.status}`)
+          );
+        }
+
+        permanentUrl = String(data?.url || '');
+        publicId = typeof data?.publicId === 'string' ? data.publicId : undefined;
       }
 
-      if (!data?.url) {
+      if (!permanentUrl) {
         throw new Error('Upload response did not include a media URL.');
       }
-      const permanentUrl = data.url;
-      const publicId = data.publicId;
 
       const mediaData: ProfileIntroductionMedia = {
         type: 'video',
         url: permanentUrl,
         publicId,
+        provider: 'upload',
+        embedUrl: '',
+        thumbnailUrl: '',
+        duration: 0,
         title: 'Video Introduction',
         createdAt: new Date().toISOString()
       };
@@ -414,7 +536,9 @@ export function ProfileIntroductionMediaSection({
         url: externalUrlInput.trim(),
         provider: parsed.provider,
         embedUrl: parsed.embedUrl,
-        thumbnailUrl: parsed.thumbnailUrl || undefined,
+        thumbnailUrl: parsed.thumbnailUrl || '',
+        publicId: '',
+        duration: 0,
         title: externalTitleInput.trim() || `${parsed.provider.charAt(0).toUpperCase() + parsed.provider.slice(1)} Introduction`,
         createdAt: new Date().toISOString()
       };
@@ -609,14 +733,24 @@ export function ProfileIntroductionMediaSection({
 
             {/* 2. Direct Video Playback */}
             {media.type === 'video' && media.url && media.url.trim() && (
-              <div className="relative rounded-xl overflow-hidden bg-black max-w-md mx-auto aspect-video shadow-md">
-                <video
-                  src={media.url}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  className="w-full h-full object-contain"
-                />
+              <div className="space-y-1.5">
+                <div className="relative rounded-xl overflow-hidden bg-black w-full max-w-md mx-auto aspect-video shadow-md">
+                  <video
+                    src={media.url}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    onError={() =>
+                      setVideoPlaybackError('Video could not be played in this browser. Try re-uploading as MP4 or WebM.')
+                    }
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                {videoPlaybackError && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium text-center break-words">
+                    {videoPlaybackError}
+                  </p>
+                )}
               </div>
             )}
 
@@ -693,7 +827,7 @@ export function ProfileIntroductionMediaSection({
       {/* ─────────────────────────────────────────────────────────────────────── */}
       {isEditorOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-          <div className="w-full max-w-lg bg-white dark:bg-[#111111] border border-zinc-200 dark:border-zinc-800 rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-white dark:bg-[#111111] border border-zinc-200 dark:border-zinc-800 rounded-3xl shadow-2xl animate-in fade-in zoom-in-95">
             {/* Modal Header */}
             <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
               <div>
@@ -882,7 +1016,7 @@ export function ProfileIntroductionMediaSection({
                   <input
                     ref={videoInputRef}
                     type="file"
-                    accept="video/mp4,video/webm,video/quicktime"
+                    accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
                     className="hidden"
                     onChange={handleVideoFileSelect}
                   />
@@ -913,9 +1047,9 @@ export function ProfileIntroductionMediaSection({
                           />
                         </div>
                       )}
-                      <div className="flex items-center justify-between text-xs text-slate-500">
-                        <span className="truncate max-w-[200px]">{videoFile.name}</span>
-                        <span>{(videoFile.size / (1024 * 1024)).toFixed(1)} MB</span>
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                        <span className="break-all min-w-0">{videoFile.name}</span>
+                        <span className="shrink-0">{(videoFile.size / (1024 * 1024)).toFixed(1)} MB</span>
                       </div>
                       <div className="flex items-center justify-end gap-2 pt-2">
                         <button
@@ -924,6 +1058,7 @@ export function ProfileIntroductionMediaSection({
                             setVideoFile(null);
                             if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
                             setVideoPreviewUrl(null);
+                            setErrorMessage(null);
                           }}
                           className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 hover:bg-slate-100 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
                         >
@@ -994,7 +1129,7 @@ export function ProfileIntroductionMediaSection({
                           <Check className="w-3.5 h-3.5" />
                           <span className="capitalize">Valid {parsed.provider} video recognized!</span>
                         </div>
-                        <p className="text-[11px] text-slate-500 truncate">
+                        <p className="text-[11px] text-slate-500 break-all">
                           Embed: {parsed.embedUrl}
                         </p>
                       </div>

@@ -51,7 +51,7 @@ export function PhonePreview({
   onSelectSection
 }: PhonePreviewProps) {
   return (
-    <div className="w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] flex flex-col items-center select-none box-border">
+    <div className="w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] flex flex-col items-center select-none box-border">
       {/* Phone Header Label */}
       {!hideHeaderLabel && (
         <div
@@ -70,7 +70,7 @@ export function PhonePreview({
 
       {/* Realistic Standard Smartphone Chassis (Responsive viewport-adaptive) */}
       <div
-        className="relative w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] h-[min(667px,calc(100dvh-2.5rem))] rounded-[28px] sm:rounded-[40px] p-1.5 sm:p-2.5 bg-gradient-to-b from-[#222736] via-[#141824] to-[#0A0D15] shadow-2xl shadow-black/80 ring-1 ring-white/15 border border-white/10 flex flex-col transition-all overflow-hidden shrink-0 box-border"
+        className="relative w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] h-[min(667px,calc(100dvh-2.5rem))] rounded-[32px] sm:rounded-[40px] p-2 sm:p-2.5 bg-gradient-to-b from-[#222736] via-[#141824] to-[#0A0D15] shadow-2xl shadow-black/80 ring-1 ring-white/15 border border-white/10 flex flex-col transition-all overflow-hidden shrink-0 box-border"
       >
 
         {/* Internal Screen Frame */}

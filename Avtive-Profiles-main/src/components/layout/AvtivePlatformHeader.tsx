@@ -115,21 +115,21 @@ export function AvtivePlatformHeader() {
                         }
                       }}
                       className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-full text-xs font-semibold border transition-all cursor-pointer shadow-2xs ${pathname?.includes('/edit') || hasEditQuery
-                          ? 'bg-slate-900 text-white dark:bg-white dark:text-black border-slate-900 dark:border-white'
-                          : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300 dark:bg-[#161821] dark:hover:bg-[#1f222e] dark:text-white dark:border-white/15'
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-black border-slate-900 dark:border-white'
+                        : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300 dark:bg-[#161821] dark:hover:bg-[#1f222e] dark:text-white dark:border-white/15'
                         }`}
                       title="Open Profile Editor"
                     >
                       <Edit3 className="w-4 h-4" />
-                      <span className="hidden sm:inline">Edit Profile</span>
+                      <span className="hidden sm:inline">Edit</span>
                     </Link>
                   )}
 
                   <Link
                     href="/dashboard"
                     className={`hidden md:inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-full text-xs font-semibold border transition-all cursor-pointer shadow-2xs ${pathname === '/dashboard'
-                        ? 'bg-slate-900 text-white dark:bg-white dark:text-black border-slate-900 dark:border-white'
-                        : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300 dark:bg-[#161821] dark:hover:bg-[#1f222e] dark:text-white dark:border-white/15'
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-black border-slate-900 dark:border-white'
+                      : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300 dark:bg-[#161821] dark:hover:bg-[#1f222e] dark:text-white dark:border-white/15'
                       }`}
                     title="Workspaces Dashboard"
                   >

@@ -271,7 +271,7 @@ export function SkillsSection({
                 <span className="font-mono text-[10px] text-neutral-400 font-semibold w-4 shrink-0">
                   #{idx + 1}
                 </span>
-                <span className="font-semibold text-slate-800 dark:text-zinc-200 truncate">
+                <span className="font-semibold text-slate-800 dark:text-zinc-200 break-words">
                   {skill.name}
                 </span>
                 {skill.pinned && (
@@ -616,8 +616,8 @@ export function ServicesSection({
               </div>
             ) : (
               <>
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`text-xs font-bold ${theme.textPrimary}`}>
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <span className={`text-xs font-bold break-words min-w-0 flex-1 ${theme.textPrimary}`}>
                     {service.title}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -636,7 +636,7 @@ export function ServicesSection({
                   </div>
                 </div>
                 {service.description && (
-                  <p className={`text-xs ${theme.textSecondary} leading-relaxed pt-0.5`}>
+                  <p className={`text-xs ${theme.textSecondary} leading-relaxed break-words whitespace-pre-line pt-0.5`}>
                     {service.description}
                   </p>
                 )}

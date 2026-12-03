@@ -2,7 +2,12 @@ export {
   isCloudinaryConfigured,
   uploadToCloudinary,
   deleteFromCloudinary,
-  ensureCloudinaryAssetUrl
+  ensureCloudinaryAssetUrl,
+  createSignedCloudinaryVideoUploadParams,
+  normalizeMimeType
 } from './cloudinary';
 
-export type { CloudinaryUploadResult } from './cloudinary';
+export type {
+  CloudinaryUploadResult,
+  SignedCloudinaryVideoUploadResult
+} from './cloudinary';

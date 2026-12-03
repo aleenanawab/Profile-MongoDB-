@@ -310,19 +310,19 @@ export function EducationSection({
                   </div>
 
                   {edu.grade && (
-                    <p className={`text-[11px] ${theme.textSecondary} font-medium`}>
+                    <p className={`text-[11px] ${theme.textSecondary} font-medium break-words`}>
                       Grade: {edu.grade}
                     </p>
                   )}
 
                   {edu.activities && (
-                    <p className={`text-[11px] ${theme.textSecondary} italic`}>
+                    <p className={`text-[11px] ${theme.textSecondary} italic break-words`}>
                       Activities: {edu.activities}
                     </p>
                   )}
 
                   {edu.description && (
-                    <p className={`text-xs ${theme.textSecondary} leading-relaxed pt-1`}>
+                    <p className={`text-xs ${theme.textSecondary} leading-relaxed whitespace-pre-line break-words pt-1`}>
                       {edu.description}
                     </p>
                   )}

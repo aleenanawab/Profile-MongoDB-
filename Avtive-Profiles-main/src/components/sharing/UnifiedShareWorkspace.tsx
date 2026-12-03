@@ -18,6 +18,7 @@ import {
   Users,
   Tag,
   Lock,
+  Plus,
   ChevronDown,
   Loader2,
   Clock,
@@ -167,6 +168,7 @@ export function UnifiedShareWorkspace({
   // Quick Save Template inside Share tab
   const [showQuickSaveTpl, setShowQuickSaveTpl] = useState(false);
   const [quickTplName, setQuickTplName] = useState('');
+  const [quickTplDescription, setQuickTplDescription] = useState('');
   const [isSavingQuickTpl, setIsSavingQuickTpl] = useState(false);
 
   // Templates State & Auto-save / Unsaved Selection Prompt
@@ -959,6 +961,7 @@ export function UnifiedShareWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: quickTplName.trim(),
+          description: quickTplDescription.trim() || undefined,
           selectedFields,
           profileId: activeProfile.id
         })
@@ -984,6 +987,7 @@ export function UnifiedShareWorkspace({
       setDraftTemplateIdByProfile((prev) => ({ ...prev, [activeProfile.id]: data.template.id }));
       setShowQuickSaveTpl(false);
       setQuickTplName('');
+      setQuickTplDescription('');
       setStatusFeedback({ type: 'success', text: `Saved custom template "${data.template.name}".` });
     } catch (err: unknown) {
       setStatusFeedback({
@@ -1280,8 +1284,22 @@ export function UnifiedShareWorkspace({
 
             {/* Step 1: Preset */}
             <div className="space-y-2">
-              <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                1 · Preset
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    1 · Preset
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="preset-add-template-btn"
+                    onClick={() => setShowQuickSaveTpl((v) => !v)}
+                    aria-label="Create custom preset template"
+                    title="Create custom template from current fields"
+                    className="w-6 h-6 rounded-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 hover:bg-black hover:text-white hover:border-black dark:hover:bg-white dark:hover:text-black flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
                 {(['everything', 'general', 'personal', 'embedded_jobs'] as const).map((pKey) => {
@@ -1303,6 +1321,75 @@ export function UnifiedShareWorkspace({
                   );
                 })}
               </div>
+
+              {/* Inline Create Custom Template Form (triggered by + beside Preset or Save Preset) */}
+              {showQuickSaveTpl && (
+                <form
+                  onSubmit={handleSaveQuickTemplate}
+                  data-testid="quick-save-template-form"
+                  className="p-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] space-y-2 shadow-2xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+                      Save custom preset template ({selectedFields.length} fields)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuickSaveTpl(false);
+                        setQuickTplName('');
+                        setQuickTplDescription('');
+                      }}
+                      aria-label="Cancel custom preset"
+                      className="text-zinc-400 hover:text-zinc-800 dark:hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 @md:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={quickTplName}
+                      onChange={(e) => setQuickTplName(e.target.value)}
+                      placeholder="Template name (e.g. Investor Pitch)..."
+                      aria-label="Custom template name"
+                      maxLength={60}
+                      className="w-full min-w-0 px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/15"
+                    />
+                    <input
+                      type="text"
+                      value={quickTplDescription}
+                      onChange={(e) => setQuickTplDescription(e.target.value)}
+                      placeholder="Description (optional)..."
+                      aria-label="Custom template description"
+                      maxLength={140}
+                      className="w-full min-w-0 px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/15"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuickSaveTpl(false);
+                        setQuickTplName('');
+                        setQuickTplDescription('');
+                      }}
+                      className="px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 text-xs font-semibold cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-900"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingQuickTpl || !quickTplName.trim()}
+                      className="px-3.5 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                    >
+                      {isSavingQuickTpl && <Loader2 className="w-3 h-3 animate-spin" />}
+                      <span>{isSavingQuickTpl ? 'Saving...' : 'Save Template'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
 
             {/* Step 2: Fields & Preview Bar */}
@@ -1442,30 +1529,6 @@ export function UnifiedShareWorkspace({
                   </form>
                 )}
               </div>
-            )}
-
-            {/* Quick Save Custom Template Form */}
-            {showQuickSaveTpl && (
-              <form
-                onSubmit={handleSaveQuickTemplate}
-                className="p-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] flex items-center gap-2"
-              >
-                <input
-                  type="text"
-                  required
-                  value={quickTplName}
-                  onChange={(e) => setQuickTplName(e.target.value)}
-                  placeholder="Custom template name..."
-                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-950 dark:text-white"
-                />
-                <button
-                  type="submit"
-                  disabled={isSavingQuickTpl}
-                  className="px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-bold shrink-0 cursor-pointer"
-                >
-                  {isSavingQuickTpl ? 'Saving...' : 'Save'}
-                </button>
-              </form>
             )}
 
             {/* Inline Recipient Live Preview */}

@@ -17,6 +17,7 @@ const collections: Record<string, any[]> = {
   share_templates: [],
   share_recipients: [],
   contact_tags: [],
+  contact_tag_links: [],
 };
 
 function clone<T>(v: T): T {
@@ -112,6 +113,23 @@ function createFakeCollection(name: string) {
       }
       return { acknowledged: true, deletedCount: 0 };
     },
+    deleteMany: async (filter: any) => {
+      const before = collections[name].length;
+      collections[name] = collections[name].filter((d) => !matchesFilter(d, filter));
+      return { acknowledged: true, deletedCount: before - collections[name].length };
+    },
+    updateMany: async (filter: any, update: any) => {
+      let modified = 0;
+      for (const doc of collections[name]) {
+        if (matchesFilter(doc, filter)) {
+          if (update.$set) {
+            for (const [p, val] of Object.entries(update.$set)) setNested(doc, p, clone(val));
+          }
+          modified++;
+        }
+      }
+      return { acknowledged: true, matchedCount: modified, modifiedCount: modified };
+    },
     indexes: async () => [],
     createIndex: async () => 'idx',
   };
@@ -162,7 +180,13 @@ import {
   POST as templateDuplicatePOST,
   DELETE as templateDELETE,
 } from '../src/app/api/share/templates/[id]/route';
-import { GET as recipientsGET } from '../src/app/api/share/recipients/route';
+import {
+  GET as recipientsGET,
+  POST as recipientsPOST,
+  PATCH as recipientsPATCH,
+  DELETE as recipientsDELETE,
+} from '../src/app/api/share/recipients/route';
+import { POST as uploadPOST } from '../src/app/api/upload/route';
 import { GET as shareLinksGET, POST as shareLinksPOST } from '../src/app/api/share/links/route';
 
 const BASE_PROFILE: ProfileData = {
@@ -310,6 +334,9 @@ function setupDomAndFetch() {
       });
     }
     if (urlStr.includes('/api/share/recipients')) {
+      if (method === 'POST') return recipientsPOST(new NextRequest(fullUrl, reqInit));
+      if (method === 'PATCH') return recipientsPATCH(new NextRequest(fullUrl, reqInit));
+      if (method === 'DELETE') return recipientsDELETE(new NextRequest(fullUrl, reqInit));
       return recipientsGET(new NextRequest(fullUrl, reqInit));
     }
     if (urlStr.includes('/api/share/links')) {
@@ -717,7 +744,7 @@ async function runTests() {
 
       const mobileEditBtn = Array.from(
         container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
-      ).find((b) => (b.textContent || '').trim() === 'Edit Profile') as HTMLButtonElement;
+      ).find((b) => (b.textContent || '').trim() === 'Edit') as HTMLButtonElement;
       await React.act(async () => {
         mobileEditBtn.click();
       });
@@ -766,7 +793,7 @@ async function runTests() {
       // Re-enter Phone Edit, edit Name, and click Done
       const mobileEditBtn2 = Array.from(
         container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
-      ).find((b) => (b.textContent || '').trim() === 'Edit Profile') as HTMLButtonElement;
+      ).find((b) => (b.textContent || '').trim() === 'Edit') as HTMLButtonElement;
       await React.act(async () => {
         mobileEditBtn2.click();
       });
@@ -788,19 +815,15 @@ async function runTests() {
         'Clicking Save saves without exiting Phone Edit mode'
       );
 
-      // Verify in-phone Sections management drawer opens inside phone frame during Phone Edit
+      // Verify Edit-mode Hero Sections slider button is removed while ProfileSectionTabBar stays intact
       const phoneSectionsBtn = container.querySelector(
-        '#mobile-profile-scroll-panel button[aria-label="Toggle profile sections slider"]'
+        '#mobile-profile-scroll-panel button[aria-label*="sections slider"]'
       ) as HTMLButtonElement | null;
-      if (phoneSectionsBtn) {
-        await React.act(async () => {
-          phoneSectionsBtn.click();
-        });
-        assert.ok((container.textContent || '').includes('Sections'), 'In-phone Sections drawer opens');
-        await React.act(async () => {
-          phoneSectionsBtn.click();
-        });
-      }
+      assert.strictEqual(phoneSectionsBtn, null, 'Edit-mode Sections slider button must be removed');
+      assert.ok(
+        container.querySelector('#mobile-profile-scroll-panel [data-testid="profile-section-tabbar"]'),
+        'ProfileSectionTabBar stays active during Edit mode'
+      );
 
       await React.act(async () => {
         setNativeInput(phoneNameInput2, 'Elena Saved Phone', env.dom.window);
@@ -825,7 +848,7 @@ async function runTests() {
       // Open Share from inside phone
       const mobileShareBtn = Array.from(
         container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
-      ).find((b) => (b.textContent || '').trim() === 'Share Profile') as HTMLButtonElement;
+      ).find((b) => (b.textContent || '').trim() === 'Share') as HTMLButtonElement;
       await React.act(async () => {
         mobileShareBtn.click();
         await new Promise((r) => setTimeout(r, 40));
@@ -842,6 +865,336 @@ async function runTests() {
         backBtn.click();
       });
       assert.ok(container.querySelector('#mobile-profile-scroll-panel'), 'Back returns from phone Share to mobile preview');
+
+      await React.act(async () => {
+        root.unmount();
+      });
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  await test('Preset + button opens inline custom template form and saves without mutating built-ins', async () => {
+    collections.share_templates = [];
+    const env = setupDomAndFetch();
+    try {
+      const React = await import('react');
+      const { createRoot } = await import('react-dom/client');
+      const { UnifiedShareWorkspace } = await import('../src/components/sharing/UnifiedShareWorkspace');
+
+      const container = env.dom.window.document.getElementById('root')!;
+      const root = createRoot(container);
+      await React.act(async () => {
+        root.render(
+          React.createElement(UnifiedShareWorkspace, {
+            isOpen: true,
+            onClose: () => {},
+            profile: clone(BASE_PROFILE),
+            userProfiles: [clone(BASE_PROFILE)],
+            viewMode: 'mobile',
+          })
+        );
+      });
+      await React.act(async () => {
+        await new Promise((r) => setTimeout(r, 40));
+      });
+
+      const addPresetBtn = container.querySelector('[data-testid="preset-add-template-btn"]') as HTMLButtonElement | null;
+      assert.ok(addPresetBtn, 'Visible + icon button renders beside 1 · Preset');
+      await React.act(async () => {
+        addPresetBtn!.click();
+      });
+
+      const form = container.querySelector('[data-testid="quick-save-template-form"]') as HTMLFormElement | null;
+      assert.ok(form, 'Clicking + opens custom template creation form');
+
+      const nameInput = form!.querySelector('input[aria-label="Custom template name"]') as HTMLInputElement;
+      const descInput = form!.querySelector('input[aria-label="Custom template description"]') as HTMLInputElement;
+      assert.ok(nameInput && descInput, 'Form includes Name and optional Description inputs');
+
+      await React.act(async () => {
+        setNativeInput(nameInput, 'Investor Pitch', env.dom.window);
+        setNativeInput(descInput, 'Concise investor card preset', env.dom.window);
+      });
+
+      await React.act(async () => {
+        form!.dispatchEvent(new env.dom.window.Event('submit', { bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 40));
+      });
+
+      const postCalls = env.templateApiCalls.filter((c) => c.method === 'POST' && c.url.endsWith('/api/share/templates'));
+      assert.strictEqual(postCalls.length, 1, 'Submitting form saves via single POST /api/share/templates endpoint');
+      assert.strictEqual(postCalls[0].body.name, 'Investor Pitch');
+      assert.strictEqual(postCalls[0].body.description, 'Concise investor card preset');
+      assert.ok(collections.share_templates.some((t) => t.name === 'Investor Pitch'), 'Custom template saved to database');
+      assert.ok(
+        (container.querySelector('[data-testid="template-sync-status"]')?.textContent || '').includes('Investor Pitch'),
+        'New custom template becomes active immediately'
+      );
+
+      await React.act(async () => {
+        root.unmount();
+      });
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  await test('Suggested Contact Tags Library supports empty personal library, search, deduplication, and never leaks publicly', async () => {
+    collections.contact_tags = [];
+    collections.contact_tag_links = [];
+    const env = setupDomAndFetch();
+    try {
+      const React = await import('react');
+      const { createRoot } = await import('react-dom/client');
+      const { RecipientPickerModal } = await import('../src/components/sharing/RecipientPickerModal');
+      const { sanitizeProfileForPublic } = await import('../src/lib/db/profiles');
+      const { sanitizeProfileForShare } = await import('../src/lib/sharing/sanitize');
+
+      let savedPayload: any = null;
+      const container = env.dom.window.document.getElementById('root')!;
+      const root = createRoot(container);
+      await React.act(async () => {
+        root.render(
+          React.createElement(RecipientPickerModal, {
+            contacts: [
+              { id: 'c-1', name: 'Marcus Chen', designation: 'Partner', company: 'Northstar', source: 'connection', tags: [] },
+            ],
+            contactTags: [],
+            activeContactTags: [],
+            eventLabels: ['Summit 2026'],
+            selectedRecipients: [],
+            selectedEventLabel: '',
+            isLoading: false,
+            onSaveSelection: () => {},
+            onContactsDataChange: (p) => {
+              savedPayload = p;
+              root.render(
+                React.createElement(RecipientPickerModal, {
+                  contacts: p.recipients,
+                  contactTags: p.contactTags,
+                  activeContactTags: p.activeContactTags,
+                  eventLabels: p.eventLabels,
+                  selectedRecipients: [],
+                  selectedEventLabel: '',
+                  isLoading: false,
+                  onSaveSelection: () => {},
+                  onContactsDataChange: () => {},
+                  onBack: () => {},
+                })
+              );
+            },
+            onBack: () => {},
+          })
+        );
+      });
+
+      const library = container.querySelector('[data-testid="suggested-tags-library"]');
+      assert.ok(library, 'Suggested Tags Library opens when personal tag library is empty');
+      const filterInput = container.querySelector('input[aria-label="Filter suggested contact tags"]') as HTMLInputElement;
+      await React.act(async () => {
+        setNativeInput(filterInput, 'Inv', env.dom.window);
+      });
+      const suggestionButtons = Array.from(library!.querySelectorAll('button')).map((b) => (b.textContent || '').trim());
+      assert.ok(suggestionButtons.includes('Investors'), 'Filtering suggests matching library tag Investors');
+
+      const investorsBtn = Array.from(library!.querySelectorAll('button')).find(
+        (b) => (b.textContent || '').trim() === 'Investors'
+      ) as HTMLButtonElement;
+      await React.act(async () => {
+        investorsBtn.click();
+        await new Promise((r) => setTimeout(r, 40));
+      });
+
+      assert.ok(savedPayload?.contactTags?.some((t: any) => t.name === 'Investors'), 'Clicking suggestion saves Investors into personal library');
+      assert.strictEqual(
+        collections.contact_tags.filter((t) => t.normalizedName === 'investors').length,
+        1,
+        'Does not create duplicate Investors tag'
+      );
+
+      // Privacy guarantee: personal contact tags never appear on sanitized public/shared payloads
+      const publicSanitized = JSON.stringify(sanitizeProfileForPublic(clone(BASE_PROFILE)));
+      const shareSanitized = JSON.stringify(sanitizeProfileForShare(clone(BASE_PROFILE), ['name', 'headline', 'email']));
+      assert.ok(!publicSanitized.includes('contactTags') && !publicSanitized.includes('Investors'));
+      assert.ok(!shareSanitized.includes('contactTags') && !shareSanitized.includes('Investors'));
+
+      await React.act(async () => {
+        root.unmount();
+      });
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  await test('Video validation and /api/upload handle MOV/MP4/WebM, empty browser MIME, signatures, and signed >4MB requests cleanly', async () => {
+    const { validateVideoIntroFile, parseExternalVideoUrl } = await import(
+      '../src/components/profile-sections/ProfileIntroductionMedia'
+    );
+
+    assert.strictEqual(
+      validateVideoIntroFile({ name: 'clip.mov', type: '', size: 1024 * 1024 }).valid,
+      true,
+      'Validates .mov even when browser leaves MIME empty'
+    );
+    assert.strictEqual(
+      validateVideoIntroFile({ name: 'clip.mp4', type: 'application/octet-stream', size: 12 * 1024 * 1024 }).valid,
+      true,
+      'Validates 12MB .mp4 with generic octet-stream MIME'
+    );
+    const tooLarge = validateVideoIntroFile({ name: 'huge.mp4', type: 'video/mp4', size: 26 * 1024 * 1024 });
+    assert.strictEqual(tooLarge.valid, false);
+    assert.ok(tooLarge.error?.includes('25MB'));
+
+    const unsupported = validateVideoIntroFile({ name: 'bad.exe', type: 'application/x-msdownload', size: 1024 });
+    assert.strictEqual(unsupported.valid, false);
+    assert.ok(unsupported.error?.includes('MP4, WebM, or MOV'));
+
+    // Reject forged video header signature on /api/upload
+    const fakeForm = new FormData();
+    fakeForm.append('file', new File([Buffer.from('not-a-valid-video-header-at-all')], 'fake.mp4', { type: '' }));
+    const forgedRes = await uploadPOST(
+      new NextRequest('http://localhost:3000/api/upload', {
+        method: 'POST',
+        body: fakeForm as any,
+      })
+    );
+    assert.strictEqual(forgedRes.status, 400);
+    const forgedJson = await forgedRes.json();
+    assert.ok(forgedJson.error.includes('signature'));
+
+    // Reject >25MB on sign-video request
+    const oversizeSignRes = await uploadPOST(
+      new NextRequest('http://localhost:3000/api/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'sign-video',
+          filename: 'intro.mov',
+          mimeType: '',
+          size: 30 * 1024 * 1024,
+        }),
+      })
+    );
+    assert.strictEqual(oversizeSignRes.status, 400);
+    const oversizeSignJson = await oversizeSignRes.json();
+    assert.ok(oversizeSignJson.error.includes('25MB'));
+
+    // External video URL embed parser coverage (YouTube live + Instagram reels)
+    assert.strictEqual(
+      parseExternalVideoUrl('https://youtube.com/live/dQw4w9WgXcQ').embedUrl,
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0'
+    );
+    assert.strictEqual(
+      parseExternalVideoUrl('https://www.instagram.com/reels/C1234567890/').embedUrl,
+      'https://www.instagram.com/reel/C1234567890/embed'
+    );
+  });
+
+  await test('Mobile view text wraps naturally without ellipsis clipping across Hero, Sections, and Virtual Card', async () => {
+    const env = setupDomAndFetch();
+    try {
+      const React = await import('react');
+      const { createRoot } = await import('react-dom/client');
+      const { AppRouterContext } = await import('next/dist/shared/lib/app-router-context.shared-runtime');
+      const { AvtiveDigitalCard } = await import('../src/components/card/AvtiveDigitalCard');
+      const { HeaderNav } = await import('../src/components/layout/HeaderNav');
+
+      const mockRouter: any = {
+        back: () => {},
+        forward: () => {},
+        refresh: () => {},
+        push: () => {},
+        replace: () => {},
+        prefetch: () => {},
+        bfcacheId: 'test',
+      };
+
+      const longProfile: ProfileData = {
+        ...clone(BASE_PROFILE),
+        name: 'Alexandria Montgomery-Fitzgerald',
+        headline: 'Principal Distributed Systems & Cross-Border Digital Identity Architect',
+        designation: 'VP of Decentralized Infrastructure and Mobile Platform Engineering',
+        email: 'alexandria.montgomery.fitzgerald@enterprise-identity.example.com',
+        socialLinks: [
+          {
+            platform: 'linkedin',
+            label: 'LinkedIn Executive Profile',
+            url: 'https://www.linkedin.com/in/alexandria-montgomery-fitzgerald-identity',
+            visible: true,
+          },
+        ],
+        resumeUrl: 'https://example.com/alexandria-cv.pdf',
+        resumeFileName: 'Alexandria_Montgomery_Fitzgerald_2026_Curriculum_Vitae.pdf',
+        sectionOrder: ['personalDetails', 'contactInfo', 'socialLinks', 'experience', 'skills', 'services', 'resume', 'virtualCard'],
+        sectionVisibility: {
+          personalDetails: true,
+          contactInfo: true,
+          socialLinks: true,
+          experience: true,
+          skills: true,
+          services: true,
+          resume: true,
+          virtualCard: true,
+        },
+      };
+
+      const container = env.dom.window.document.getElementById('root')!;
+      const root = createRoot(container);
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            AppRouterContext.Provider,
+            { value: mockRouter },
+            React.createElement(
+              React.Fragment,
+              null,
+              React.createElement(HeaderNav, {
+                currentProfile: longProfile,
+                canEdit: true,
+                onOpenEdit: () => {},
+                onOpenShare: () => {},
+              }),
+              React.createElement(AvtiveDigitalCard, {
+                profile: longProfile,
+                viewMode: 'mobile',
+                canEdit: true,
+                isEditing: false,
+                onOpenEdit: () => {},
+                onOpenShare: () => {},
+              })
+            )
+          )
+        );
+      });
+
+      const headerButtonsText = Array.from(container.querySelectorAll('header button')).map((b) =>
+        (b.textContent || '').trim()
+      );
+      assert.ok(headerButtonsText.includes('Edit'), 'HeaderNav displays shortened Edit label');
+      assert.ok(headerButtonsText.includes('Share'), 'HeaderNav displays shortened Share label');
+      assert.strictEqual(headerButtonsText.includes('Edit Profile'), false);
+      assert.strictEqual(headerButtonsText.includes('Share Profile'), false);
+
+      const resumeFilenameEl = Array.from(container.querySelectorAll('p')).find((p) =>
+        (p.textContent || '').includes('Curriculum_Vitae.pdf')
+      );
+      assert.ok(resumeFilenameEl, 'Resume filename renders in mobile view');
+      assert.strictEqual(resumeFilenameEl!.className.includes('truncate'), false, 'Resume filename wraps without truncate ellipsis');
+
+      const socialUrlEl = Array.from(container.querySelectorAll('p')).find((p) =>
+        (p.textContent || '').includes('alexandria-montgomery-fitzgerald-identity')
+      );
+      assert.ok(socialUrlEl, 'Social URL renders cleanly in mobile view');
+      assert.strictEqual(socialUrlEl!.className.includes('truncate'), false, 'Social URL wraps cleanly instead of truncating');
+
+      const heroButtonsText = Array.from(container.querySelectorAll('#section-hero button')).map((b) =>
+        (b.textContent || '').trim()
+      );
+      assert.ok(heroButtonsText.includes('Edit'), 'Mobile Hero shows shortened Edit button');
+      assert.ok(heroButtonsText.includes('Share'), 'Mobile Hero shows shortened Share button');
+      assert.strictEqual(heroButtonsText.includes('Edit Profile'), false);
+      assert.strictEqual(heroButtonsText.includes('Share Profile'), false);
 
       await React.act(async () => {
         root.unmount();

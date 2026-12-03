@@ -196,7 +196,7 @@ export function HeaderNav({
             </div>
           )}
 
-          {/* Edit Profile Button (Visible only to authenticated profile owner in Preview mode) */}
+          {/* Edit Button (Visible only to authenticated profile owner in Preview mode) */}
           {canEdit && !isEditing && !isSharing && onOpenEdit && (
             <button
               type="button"
@@ -206,7 +206,7 @@ export function HeaderNav({
               aria-label="Edit Profile"
             >
               <Edit3 className={`w-4 h-4 ${theme.accentText}`} />
-              <span className="hidden lg:inline">Edit Profile</span>
+              <span className="hidden lg:inline">Edit</span>
             </button>
           )}
 
@@ -267,11 +267,12 @@ export function HeaderNav({
             <button
               type="button"
               onClick={onOpenShare}
-              className={`w-9 h-9 sm:w-11 sm:h-11 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-xl ${theme.btnPrimary} font-bold text-xs shadow-xs transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
+              className={`h-9 sm:h-11 min-w-[36px] sm:min-w-[44px] ${isMobilePreview ? 'w-9 px-0' : 'px-2.5 lg:px-3.5'} rounded-xl ${theme.btnPrimary} font-bold text-xs shadow-xs transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center gap-1.5`}
               title="Share Profile"
               aria-label="Share Profile"
             >
               <Share2 className="w-4 h-4 shrink-0" />
+              {!isMobilePreview && <span className="hidden lg:inline">Share</span>}
             </button>
           )}
 

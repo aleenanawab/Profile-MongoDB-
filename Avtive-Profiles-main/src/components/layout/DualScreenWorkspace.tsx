@@ -185,7 +185,7 @@ export function DualScreenWorkspace({
           <aside
             aria-label="Mobile Working Screen"
             className={`${mobileActiveView === 'preview' ? 'flex' : 'hidden xl:flex'
-              } w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] min-w-0 shrink-0 flex-col items-center justify-start sticky top-2 sm:top-3 lg:top-4 self-center xl:self-start box-border transition-colors ${fillContainer ? 'my-1 xl:my-0 max-h-full' : 'my-auto'
+              } w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] min-w-0 shrink-0 flex-col items-center justify-start sticky top-2 sm:top-3 lg:top-4 self-center xl:self-start box-border transition-colors ${fillContainer ? 'my-1 xl:my-0 max-h-full' : 'my-auto'
               }`}
           >
             {/* Mobile Floating Back-to-Workspace Banner (< xl only) */}
@@ -206,10 +206,10 @@ export function DualScreenWorkspace({
             </div>
 
             {/* Smartphone Chassis Frame (Responsive, fits viewport height at 100% zoom) */}
-            <div className={`w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] ${fillContainer
+            <div className={`w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] ${fillContainer
               ? 'h-[min(667px,calc(100dvh-10.25rem))] xl:h-[min(667px,calc(100dvh-8.75rem))]'
               : 'h-[min(667px,calc(100dvh-2rem))] sm:h-[min(667px,calc(100dvh-2.5rem))]'
-              } rounded-[28px] sm:rounded-[38px] 2xl:rounded-[40px] border-[4px] sm:border-[6px] border-zinc-300 dark:border-zinc-800 bg-white dark:bg-black shadow-xl shadow-black/10 dark:shadow-2xl dark:shadow-black/80 flex flex-col overflow-hidden relative ring-1 ring-black/5 dark:ring-white/10 transition-colors box-border`}>
+              } rounded-[32px] sm:rounded-[38px] 2xl:rounded-[40px] border-[5px] sm:border-[6px] border-zinc-300 dark:border-zinc-800 bg-white dark:bg-black shadow-xl shadow-black/10 dark:shadow-2xl dark:shadow-black/80 flex flex-col overflow-hidden relative ring-1 ring-black/5 dark:ring-white/10 transition-colors box-border`}>
 
               {/* Phone Top Notch / Dynamic Island + 9:41 Status Bar */}
               <div className="w-full bg-zinc-100 dark:bg-black pt-2 px-4 pb-1 flex items-center justify-between text-[11px] font-mono font-semibold text-zinc-700 dark:text-zinc-300 shrink-0 border-b border-zinc-200 dark:border-zinc-800 select-none transition-colors">

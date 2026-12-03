@@ -958,16 +958,16 @@ export function AvtiveDigitalCard({
                         />
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
                           <div className={`w-10 h-10 rounded-xl border ${theme.cardBorder} ${theme.subCardBg} flex items-center justify-center shrink-0`}>
                             <FileText className={`w-4 h-4 ${theme.accentText}`} />
                           </div>
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <h2 className={`text-sm font-bold tracking-tight ${theme.textPrimary}`}>
                               CV / Resume
                             </h2>
-                            <p className={`text-xs truncate ${theme.textSecondary}`}>
+                            <p className={`text-xs break-all leading-snug ${theme.textSecondary}`}>
                               {activeProfile.resumeFileName || 'Attached document'}
                             </p>
                           </div>

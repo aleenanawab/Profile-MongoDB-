@@ -249,7 +249,7 @@ export function LanguagesSection({
                         <Languages className="w-3.5 h-3.5" />
                       </div>
                       <div className="min-w-0">
-                        <h4 className={`text-xs font-bold ${theme.textPrimary} truncate`}>
+                        <h4 className={`text-xs font-bold ${theme.textPrimary} break-words leading-snug`}>
                           {lang.language}
                         </h4>
                         <p className={`text-[10px] ${theme.textSecondary}`}>

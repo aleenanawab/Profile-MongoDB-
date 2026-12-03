@@ -45,7 +45,82 @@ export interface CloudinaryUploadResult {
 export function normalizeMimeType(mimeType: string = 'image/jpeg'): string {
   const base = (mimeType || 'image/jpeg').split(';')[0].trim().toLowerCase();
   if (!base || !base.includes('/')) return 'image/jpeg';
-  return base === 'image/jpg' ? 'image/jpeg' : base;
+  if (base === 'image/jpg') return 'image/jpeg';
+  if (base === 'video/mov' || base === 'video/x-quicktime') return 'video/quicktime';
+  if (base === 'video/x-m4v') return 'video/mp4';
+  return base;
+}
+
+export interface SignedCloudinaryVideoUploadResult {
+  success: boolean;
+  uploadUrl?: string;
+  params?: {
+    api_key: string;
+    timestamp: number;
+    signature: string;
+    folder: string;
+    public_id: string;
+    overwrite: string;
+  };
+  error?: string;
+}
+
+/**
+ * Generates short-lived authenticated parameters so the browser can upload
+ * validated videos (>4MB up to 25MB) directly to Cloudinary without hitting
+ * serverless request body size caps.
+ */
+export function createSignedCloudinaryVideoUploadParams({
+  folder = 'media',
+  filename
+}: {
+  folder?: string;
+  filename: string;
+}): SignedCloudinaryVideoUploadResult {
+  const cName = process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_NAME || cloudName;
+  const aKey = process.env.CLOUDINARY_API_KEY || process.env.CLOUDINARY_KEY || apiKey;
+  const aSecret = process.env.CLOUDINARY_API_SECRET || process.env.CLOUDINARY_SECRET || apiSecret;
+
+  if (!cName || !aKey || !aSecret) {
+    return {
+      success: false,
+      error: 'Cloudinary storage is not configured (missing CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, or CLOUDINARY_API_SECRET).'
+    };
+  }
+
+  cloudinary.config({
+    cloud_name: cName,
+    api_key: aKey,
+    api_secret: aSecret,
+    secure: true
+  });
+
+  const cleanPublicId = filename.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const fullFolder = `avtive/${folder}`;
+  const timestamp = Math.floor(Date.now() / 1000);
+  const overwrite = 'true';
+  const signature = cloudinary.utils.api_sign_request(
+    {
+      timestamp,
+      folder: fullFolder,
+      public_id: cleanPublicId,
+      overwrite
+    },
+    aSecret
+  );
+
+  return {
+    success: true,
+    uploadUrl: `https://api.cloudinary.com/v1_1/${cName}/video/upload`,
+    params: {
+      api_key: aKey,
+      timestamp,
+      signature,
+      folder: fullFolder,
+      public_id: cleanPublicId,
+      overwrite
+    }
+  };
 }
 
 /**

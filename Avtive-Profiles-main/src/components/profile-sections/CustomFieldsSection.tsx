@@ -356,15 +356,12 @@ export function CustomFieldsSection({
                 <div
                   key={field.id}
                   onClick={() => canEdit && onSelectSection?.('customFields', field.id)}
-                  className={`min-w-0 p-3 rounded-xl border ${
-                    !isFieldVisible
-                      ? 'border-dashed border-amber-500/45 bg-amber-500/[0.04] opacity-70'
-                      : 'border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02]'
-                  } flex items-start gap-2.5 transition-all hover:border-black/10 dark:hover:border-white/20 ${
-                    isMultiLine ? '@md:col-span-2' : ''
-                  } ${
-                    canEdit ? 'cursor-pointer group/cfitem hover:ring-2 hover:ring-zinc-900/20 dark:hover:ring-white/25 hover:bg-zinc-100/70 dark:hover:bg-white/[0.04]' : ''
-                  }`}
+                  className={`min-w-0 p-3 rounded-xl border ${!isFieldVisible
+                    ? 'border-dashed border-amber-500/45 bg-amber-500/[0.04] opacity-70'
+                    : 'border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02]'
+                    } flex items-start gap-2.5 transition-all hover:border-black/10 dark:hover:border-white/20 ${isMultiLine ? '@md:col-span-2' : ''
+                    } ${canEdit ? 'cursor-pointer group/cfitem hover:ring-2 hover:ring-zinc-900/20 dark:hover:ring-white/25 hover:bg-zinc-100/70 dark:hover:bg-white/[0.04]' : ''
+                    }`}
                   title={canEdit ? `Click to edit "${title}" in Studio` : undefined}
                 >
                   <div
@@ -375,7 +372,7 @@ export function CustomFieldsSection({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
-                      <span className={`block text-[10px] font-bold uppercase tracking-wider ${theme.textMuted} truncate`}>
+                      <span className={`block text-[10px] font-bold uppercase tracking-wider ${theme.textMuted} break-words`}>
                         {title}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">

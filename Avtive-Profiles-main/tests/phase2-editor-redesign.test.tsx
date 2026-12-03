@@ -772,28 +772,28 @@ async function runTests() {
         mobileNav,
         `Section navigation must render inside smartphone phone panel (text=${mobilePanelEl?.textContent?.slice(0, 160)})`
       );
-      // Owner sees identical owner actions (Edit Profile & Share Profile) in BOTH Desktop & Mobile preview
+      // Owner sees identical owner actions (Edit & Share) in BOTH Desktop & Mobile preview
       const desktopHasEditProfile = Array.from(desktopPanelEl!.querySelectorAll('button')).some(
-        (b) => (b.textContent || '').trim() === 'Edit Profile'
+        (b) => (b.textContent || '').trim() === 'Edit'
       );
       const mobileHasEditProfile = Array.from(mobilePanelEl!.querySelectorAll('button')).some(
-        (b) => (b.textContent || '').trim() === 'Edit Profile'
+        (b) => (b.textContent || '').trim() === 'Edit'
       );
       const mobileHasShareProfile = Array.from(mobilePanelEl!.querySelectorAll('button')).some(
-        (b) => (b.textContent || '').trim() === 'Share Profile'
+        (b) => (b.textContent || '').trim() === 'Share'
       );
-      assert.ok(desktopHasEditProfile, 'Owner sees Edit Profile on Desktop view');
-      assert.ok(mobileHasEditProfile, 'Owner sees Edit Profile on Mobile preview');
-      assert.ok(mobileHasShareProfile, 'Owner sees Share Profile on Mobile preview');
+      assert.ok(desktopHasEditProfile, 'Owner sees Edit on Desktop view');
+      assert.ok(mobileHasEditProfile, 'Owner sees Edit on Mobile preview');
+      assert.ok(mobileHasShareProfile, 'Owner sees Share on Mobile preview');
       assert.strictEqual(
         Array.from(mobilePanelEl!.querySelectorAll('button')).filter((b) => (b.textContent || '').trim() === 'Connect').length,
         0,
         'Owner mobile preview must not downgrade to visitor Connect button in My Profile mode'
       );
 
-      // Clicking Edit Profile INSIDE mobile preview opens full inline Edit mode INSIDE the mobile phone (synced live with desktop)
+      // Clicking Edit INSIDE mobile preview opens full inline Edit mode INSIDE the mobile phone (synced live with desktop)
       const mobileHeroEditBtn = Array.from(mobilePanelEl!.querySelectorAll('button')).find(
-        (b) => (b.textContent || '').trim() === 'Edit Profile'
+        (b) => (b.textContent || '').trim() === 'Edit'
       ) as HTMLButtonElement | undefined;
       assert.ok(mobileHeroEditBtn);
       await React.act(async () => {
@@ -820,11 +820,11 @@ async function runTests() {
         'Cancel inside phone returns cleanly to Mobile Preview'
       );
 
-      // Clicking Share Profile INSIDE mobile preview opens Share workspace INSIDE the right-side phone
+      // Clicking Share INSIDE mobile preview opens Share workspace INSIDE the right-side phone
       const mobileShareTrigger = Array.from(
         container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
-      ).find((b) => (b.textContent || '').trim() === 'Share Profile') as HTMLButtonElement | undefined;
-      assert.ok(mobileShareTrigger, 'Share Profile button exists inside mobile preview');
+      ).find((b) => (b.textContent || '').trim() === 'Share') as HTMLButtonElement | undefined;
+      assert.ok(mobileShareTrigger, 'Share button exists inside mobile preview');
       await React.act(async () => {
         mobileShareTrigger!.click();
         await new Promise((r) => setTimeout(r, 20));
@@ -874,9 +874,9 @@ async function runTests() {
         'Selecting Public audience shows Share Details on both Desktop and Mobile'
       );
       assert.strictEqual(
-        Array.from(mobileAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit Profile'),
+        Array.from(mobileAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit'),
         false,
-        'Selecting Public audience hides owner Edit Profile in mobile preview'
+        'Selecting Public audience hides owner Edit in mobile preview'
       );
 
       // Interactive visitor modal actions work from inside Mobile preview (QR & Connect)
@@ -916,7 +916,7 @@ async function runTests() {
         ownerAudienceBtn!.click();
       });
       assert.ok(
-        Array.from(container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit Profile'),
+        Array.from(container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit'),
         'Returning to My Profile restores owner actions in Mobile preview'
       );
       assert.strictEqual(
@@ -1484,12 +1484,12 @@ async function runTests() {
       assert.ok(!(container.textContent || '').includes('Elena Vance Discarded'), 'Discarded unsaved name does not remain in Preview or Phone');
       assert.ok((container.querySelector('#mobile-profile-scroll-panel')!.textContent || '').includes('Elena Vance'), 'Original profile name restored in Phone after Discard');
 
-      // Clicking Hero CTA Edit Profile button OR dispatching avtive_open_edit_mode also switches strictly inline
+      // Clicking Hero CTA Edit button OR dispatching avtive_open_edit_mode also switches strictly inline
       const desktopPreviewScope = container.querySelector('[aria-label="Desktop Working Screen"]')!;
       const heroEditBtn = Array.from(desktopPreviewScope.querySelectorAll('button')).find(
-        (b) => (b.textContent || '').trim() === 'Edit Profile'
+        (b) => (b.textContent || '').trim() === 'Edit'
       ) as HTMLButtonElement | undefined;
-      assert.ok(heroEditBtn, 'Hero section Edit Profile button exists in preview');
+      assert.ok(heroEditBtn, 'Hero section Edit button exists in preview');
       await React.act(async () => {
         heroEditBtn!.click();
       });

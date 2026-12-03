@@ -229,9 +229,9 @@ function SectionReorderCard({
 
       {/* Section Title & Description */}
       <div className="flex-1 min-w-0 text-left">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <h4
-            className={`text-xs font-bold truncate ${
+            className={`text-xs font-bold break-words ${
               isVisibleGroup
                 ? 'text-slate-900 dark:text-white'
                 : 'text-slate-600 dark:text-white/60 line-through decoration-slate-300 dark:decoration-white/20'
@@ -245,7 +245,7 @@ function SectionReorderCard({
             </span>
           )}
         </div>
-        <p className="text-[11px] text-slate-400 dark:text-white/40 line-clamp-1">
+        <p className="text-[11px] text-slate-400 dark:text-white/40 break-words leading-snug">
           {section.description}
         </p>
       </div>

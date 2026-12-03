@@ -63,7 +63,7 @@ export function InterestsSection({
               <Compass className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 className={`text-xs @md:text-sm font-semibold truncate ${theme.textPrimary}`}>
+              <h3 className={`text-xs @md:text-sm font-semibold break-words leading-snug ${theme.textPrimary}`}>
                 {item.name}
               </h3>
               {item.type && (

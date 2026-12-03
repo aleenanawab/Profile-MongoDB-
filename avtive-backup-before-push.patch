@@ -1,0 +1,3558 @@
+diff --git a/Avtive-Profiles-main/src/app/api/upload/route.ts b/Avtive-Profiles-main/src/app/api/upload/route.ts
+index 601e531..dbb0a13 100644
+--- a/Avtive-Profiles-main/src/app/api/upload/route.ts
++++ b/Avtive-Profiles-main/src/app/api/upload/route.ts
+@@ -1,6 +1,10 @@
+ import { NextRequest, NextResponse } from 'next/server';
+ import { getSession } from '@/lib/auth';
+-import { uploadToCloudinary } from '@/lib/storage';
++import {
++  uploadToCloudinary,
++  createSignedCloudinaryVideoUploadParams,
++  normalizeMimeType
++} from '@/lib/storage';
+ import {
+   getProfileByIdOrSlug,
+   updateProfile,
+@@ -33,6 +37,9 @@ const ALLOWED_VIDEO_MIMES = [
+   'video/mp4',
+   'video/webm',
+   'video/quicktime',
++  'video/mov',
++  'video/x-quicktime',
++  'video/x-m4v',
+   'video/x-matroska'
+ ];
+ const ALLOWED_VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov'];
+@@ -42,6 +49,39 @@ const ALLOWED_DOCUMENT_MIMES = ['application/pdf'];
+ const ALLOWED_DOCUMENT_EXTENSIONS = ['.pdf'];
+ const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024; // 10MB
+ 
++const EXTENSION_TO_MIME: Record<string, string> = {
++  '.jpg': 'image/jpeg',
++  '.jpeg': 'image/jpeg',
++  '.png': 'image/png',
++  '.webp': 'image/webp',
++  '.heic': 'image/heic',
++  '.heif': 'image/heif',
++  '.mp3': 'audio/mpeg',
++  '.wav': 'audio/wav',
++  '.ogg': 'audio/ogg',
++  '.m4a': 'audio/mp4',
++  '.aac': 'audio/aac',
++  '.mp4': 'video/mp4',
++  '.webm': 'video/webm',
++  '.mov': 'video/quicktime',
++  '.pdf': 'application/pdf'
++};
++
++function resolveUploadMimeType(rawMime?: string | null, originalName?: string): string {
++  const base = (rawMime || '').split(';')[0].trim().toLowerCase();
++  if (base && base !== 'application/octet-stream' && base.includes('/')) {
++    return normalizeMimeType(base);
++  }
++  if (originalName) {
++    const extMatch = originalName.match(/(\.[a-zA-Z0-9]+)$/);
++    const ext = extMatch ? extMatch[1].toLowerCase() : '';
++    if (ext && EXTENSION_TO_MIME[ext]) {
++      return EXTENSION_TO_MIME[ext];
++    }
++  }
++  return 'application/octet-stream';
++}
++
+ function hasValidMediaSignature(buffer: Buffer, mimeType: string): boolean {
+   if (mimeType === 'application/pdf') {
+     return buffer.length >= 4 && buffer.toString('ascii', 0, 4) === '%PDF';
+@@ -79,13 +119,15 @@ function hasValidMediaSignature(buffer: Buffer, mimeType: string): boolean {
+     return buffer.length >= 4 && buffer.toString('ascii', 0, 4) === 'OggS';
+   }
+ 
+-  // Video / Audio containers: MP4 / M4A / QuickTime
+-  if (mimeType.includes('mp4') || mimeType.includes('m4a') || mimeType.includes('quicktime')) {
+-    if (buffer.length >= 8) {
+-      const type = buffer.toString('ascii', 4, 8);
+-      if (type === 'ftyp' || type === 'moov' || type === 'wide' || type === 'mdat') return true;
++  // Video / Audio containers: MP4 / M4A / QuickTime (.mov)
++  if (mimeType.includes('mp4') || mimeType.includes('m4a') || mimeType.includes('quicktime') || mimeType.includes('mov')) {
++    if (buffer.length < 8) return false;
++    const boxType = buffer.toString('ascii', 4, 8);
++    if (['ftyp', 'moov', 'wide', 'mdat', 'free', 'skip', 'pnot', 'uuid'].includes(boxType)) {
++      return true;
+     }
+-    return true;
++    const headerSlice = buffer.subarray(0, Math.min(64, buffer.length)).toString('ascii');
++    return headerSlice.includes('ftyp') || headerSlice.includes('moov');
+   }
+ 
+   // WebM (audio or video)
+@@ -152,6 +194,93 @@ export async function POST(request: NextRequest) {
+ 
+     if (contentType.includes('application/json')) {
+       const jsonBody = await request.json().catch(() => ({}));
++
++      if (jsonBody.action === 'sign-video') {
++        const reqBucket = jsonBody.bucket === 'backgrounds' || jsonBody.bucket === 'background'
++          ? 'backgrounds'
++          : 'media';
++        const reqProfileId = typeof jsonBody.profileId === 'string' ? jsonBody.profileId : undefined;
++        const reqCompanyId = typeof jsonBody.companyId === 'string' ? jsonBody.companyId : undefined;
++        const reqName = typeof jsonBody.filename === 'string' ? jsonBody.filename : 'video.mp4';
++        const reqMime = resolveUploadMimeType(jsonBody.mimeType, reqName);
++        const reqSize = Number(jsonBody.size || 0);
++
++        const isAllowedVideoExt = ALLOWED_VIDEO_EXTENSIONS.some((ext) => reqName.toLowerCase().endsWith(ext));
++        const isVideoMime = ALLOWED_VIDEO_MIMES.some((m) => reqMime === m) || reqMime.startsWith('video/');
++        if (!isVideoMime && !isAllowedVideoExt) {
++          return NextResponse.json(
++            { error: 'Unsupported video format. Please upload MP4, WebM, or MOV.' },
++            { status: 400 }
++          );
++        }
++        if (!Number.isFinite(reqSize) || reqSize <= 0) {
++          return NextResponse.json(
++            { error: 'Invalid video file size.' },
++            { status: 400 }
++          );
++        }
++        if (reqSize > MAX_VIDEO_SIZE) {
++          return NextResponse.json(
++            { error: 'Video file size exceeds the 25MB limit.' },
++            { status: 400 }
++          );
++        }
++
++        if (reqProfileId) {
++          const existingProfile = await getProfileByIdOrSlug(reqProfileId);
++          if (existingProfile && existingProfile.userId && existingProfile.userId !== userId) {
++            let hasAccess = false;
++            if (existingProfile.companyId) {
++              const compMember = await getCompanyMemberByUser(existingProfile.companyId, userId);
++              if (compMember && (compMember.role === 'OWNER' || compMember.role === 'ADMIN')) {
++                hasAccess = true;
++              }
++            }
++            if (!hasAccess) {
++              return NextResponse.json(
++                { error: 'Forbidden: You do not have permission to modify this profile.' },
++                { status: 403 }
++              );
++            }
++          }
++        }
++        if (reqCompanyId) {
++          const company = await getCompanyById(reqCompanyId);
++          if (company && company.ownerUserId !== userId) {
++            const compMember = await getCompanyMemberByUser(reqCompanyId, userId);
++            if (!compMember || (compMember.role !== 'OWNER' && compMember.role !== 'ADMIN')) {
++              return NextResponse.json(
++                { error: 'Forbidden: You do not have admin permissions for this company.' },
++                { status: 403 }
++              );
++            }
++          }
++        }
++
++        const ext = getExtension(reqMime, reqName);
++        const safeExt = ALLOWED_VIDEO_EXTENSIONS.includes(ext) ? ext : '.mp4';
++        const signedFilename = `${reqBucket}-${Date.now()}-${Math.random().toString(36).substring(2, 8)}${safeExt}`;
++        const signed = createSignedCloudinaryVideoUploadParams({
++          folder: `users/${userId}/${reqBucket}`,
++          filename: signedFilename
++        });
++
++        if (!signed.success || !signed.uploadUrl || !signed.params) {
++          return NextResponse.json(
++            { error: signed.error || 'Cloudinary storage is not configured for video uploads.' },
++            { status: 500 }
++          );
++        }
++
++        return NextResponse.json({
++          success: true,
++          signed: true,
++          uploadUrl: signed.uploadUrl,
++          params: signed.params,
++          mimeType: reqMime
++        }, { status: 200 });
++      }
++
+       const rawData = jsonBody.file || jsonBody.image || jsonBody.dataUrl || jsonBody.avatar || jsonBody.cover;
+       const jBucket = jsonBody.bucket || jsonBody.category || jsonBody.type;
+       if (jBucket === 'links' || jBucket === 'link' || jBucket === 'social') {
+@@ -252,11 +381,16 @@ export async function POST(request: NextRequest) {
+         );
+       }
+ 
+-      mimeType = (file.type || 'image/jpeg').split(';')[0].trim().toLowerCase() || 'image/jpeg';
++      mimeType = resolveUploadMimeType(file.type, file.name);
+       originalName = file.name;
+ 
++      const isAllowedVideoFileExt = originalName
++        ? ALLOWED_VIDEO_EXTENSIONS.some((ext) => originalName!.toLowerCase().endsWith(ext))
++        : false;
+       const isAudio = ALLOWED_AUDIO_MIMES.some(prefix => mimeType.startsWith(prefix));
+-      const isVideo = ALLOWED_VIDEO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
++      const isVideo =
++        ALLOWED_VIDEO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix)) ||
++        (mimeType === 'application/octet-stream' && isAllowedVideoFileExt);
+       const isDoc = ALLOWED_DOCUMENT_MIMES.some(prefix => mimeType.toLowerCase() === prefix);
+       const maxAllowedSize = isVideo ? MAX_VIDEO_SIZE : isDoc ? MAX_DOCUMENT_SIZE : isAudio ? MAX_AUDIO_SIZE : MAX_IMAGE_SIZE;
+       const sizeLabel = isVideo ? '25MB' : (isAudio || isDoc) ? '10MB' : '5MB';
+@@ -279,8 +413,8 @@ export async function POST(request: NextRequest) {
+       );
+     }
+ 
+-    const normalizedMime = mimeType.split(';')[0].trim().toLowerCase();
+-    mimeType = normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime;
++    const normalizedMime = resolveUploadMimeType(mimeType, originalName);
++    mimeType = normalizedMime;
+ 
+     const isImage = ALLOWED_IMAGE_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
+     const isAudio = ALLOWED_AUDIO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
+@@ -386,8 +520,8 @@ export async function POST(request: NextRequest) {
+     }
+ 
+     if (profileId && field === 'introductionMedia') {
+-      const isAudio = ALLOWED_AUDIO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
+-      const mediaType = isAudio ? 'voice' : 'video';
++      const isAudioMedia = ALLOWED_AUDIO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
++      const mediaType = isAudioMedia ? 'voice' : 'video';
+       const persisted = await updateProfile(
+         profileId,
+         {
+@@ -396,7 +530,11 @@ export async function POST(request: NextRequest) {
+             url: uploadResult.url,
+             provider: 'upload',
+             publicId: uploadResult.publicId,
+-            duration: 0
++            title: isAudioMedia ? 'Voice Introduction' : 'Video Introduction',
++            duration: 0,
++            embedUrl: '',
++            thumbnailUrl: '',
++            createdAt: new Date().toISOString()
+           }
+         },
+         userId,
+diff --git a/Avtive-Profiles-main/src/app/globals.css b/Avtive-Profiles-main/src/app/globals.css
+index ca80a3c..a56086c 100644
+--- a/Avtive-Profiles-main/src/app/globals.css
++++ b/Avtive-Profiles-main/src/app/globals.css
+@@ -307,52 +307,56 @@ html:not(.dark) .figma-slate-tag:hover {
+   color: #0F172A;
+ }
+ 
+-html,
+-body {
+-  background-color: var(--bg-main);
+-  color: var(--text-primary);
+-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+-  -webkit-font-smoothing: antialiased;
+-  -moz-osx-font-smoothing: grayscale;
+-  transition: background-color 0.2s ease, color 0.2s ease;
+-  overflow-x: clip;
+-  max-width: 100%;
+-  width: 100%;
+-}
+-
+-*,
+-*::before,
+-*::after {
+-  box-sizing: border-box;
+-}
+-
+-img,
+-video,
+-canvas,
+-svg {
+-  max-width: 100%;
+-}
++@layer base {
++  html,
++  body {
++    background-color: var(--bg-main);
++    color: var(--text-primary);
++    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
++    -webkit-font-smoothing: antialiased;
++    -moz-osx-font-smoothing: grayscale;
++    transition: background-color 0.2s ease, color 0.2s ease;
++    overflow-x: clip;
++    max-width: 100%;
++    width: 100%;
++  }
+ 
+-button,
+-input,
+-select,
+-textarea {
+-  min-width: 0;
+-}
++  *,
++  *::before,
++  *::after {
++    box-sizing: border-box;
++  }
+ 
+-@media (max-width: 639px) {
++  img,
++  video,
++  canvas,
++  svg {
++    max-width: 100%;
++  }
+ 
++  button,
+   input,
+   select,
+   textarea {
+-    font-size: 16px !important;
++    min-width: 0;
+   }
+ 
+-  button,
+-  [role="button"] {
+-    min-height: 44px;
++  @media (max-width: 639px) {
++
++    input,
++    select,
++    textarea {
++      font-size: 16px !important;
++    }
++
++    button,
++    [role="button"] {
++      min-height: 44px;
++    }
+   }
++}
+ 
++@media (max-width: 639px) {
+   .fixed.inset-0 {
+     padding-top: max(0.75rem, env(safe-area-inset-top));
+     padding-right: max(0.75rem, env(safe-area-inset-right));
+diff --git a/Avtive-Profiles-main/src/app/profile/[identifier]/PublicProfileClient.tsx b/Avtive-Profiles-main/src/app/profile/[identifier]/PublicProfileClient.tsx
+index d8405c1..6d6a768 100644
+--- a/Avtive-Profiles-main/src/app/profile/[identifier]/PublicProfileClient.tsx
++++ b/Avtive-Profiles-main/src/app/profile/[identifier]/PublicProfileClient.tsx
+@@ -892,7 +892,9 @@ function PublicProfileClientInner({
+         if (!autoClearFields.includes('coverImage')) autoClearFields.push('coverImage');
+       }
+       for (const [key, val] of Object.entries(sanitizedPartial)) {
+-        if (Array.isArray(val) && val.length === 0) {
++        if (val === null) {
++          if (!autoClearFields.includes(key)) autoClearFields.push(key);
++        } else if (Array.isArray(val) && val.length === 0) {
+           if (!autoClearFields.includes(key)) autoClearFields.push(key);
+         } else if (typeof val === 'string' && val.trim() === '') {
+           if (!autoClearFields.includes(key)) autoClearFields.push(key);
+diff --git a/Avtive-Profiles-main/src/components/card/AvtiveDigitalCard.tsx b/Avtive-Profiles-main/src/components/card/AvtiveDigitalCard.tsx
+index 6ba309c..a31d8ef 100644
+--- a/Avtive-Profiles-main/src/components/card/AvtiveDigitalCard.tsx
++++ b/Avtive-Profiles-main/src/components/card/AvtiveDigitalCard.tsx
+@@ -958,16 +958,16 @@ export function AvtiveDigitalCard({
+                         />
+                       </div>
+                     ) : (
+-                      <div className="flex items-center justify-between gap-3">
+-                        <div className="flex items-center gap-3 min-w-0">
++                      <div className="flex flex-wrap items-center justify-between gap-3">
++                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                           <div className={`w-10 h-10 rounded-xl border ${theme.cardBorder} ${theme.subCardBg} flex items-center justify-center shrink-0`}>
+                             <FileText className={`w-4 h-4 ${theme.accentText}`} />
+                           </div>
+-                          <div className="min-w-0">
++                          <div className="min-w-0 flex-1">
+                             <h2 className={`text-sm font-bold tracking-tight ${theme.textPrimary}`}>
+                               CV / Resume
+                             </h2>
+-                            <p className={`text-xs truncate ${theme.textSecondary}`}>
++                            <p className={`text-xs break-all leading-snug ${theme.textSecondary}`}>
+                               {activeProfile.resumeFileName || 'Attached document'}
+                             </p>
+                           </div>
+diff --git a/Avtive-Profiles-main/src/components/card/PhonePreview.tsx b/Avtive-Profiles-main/src/components/card/PhonePreview.tsx
+index fd5c084..0fc1927 100644
+--- a/Avtive-Profiles-main/src/components/card/PhonePreview.tsx
++++ b/Avtive-Profiles-main/src/components/card/PhonePreview.tsx
+@@ -51,7 +51,7 @@ export function PhonePreview({
+   onSelectSection
+ }: PhonePreviewProps) {
+   return (
+-    <div className="w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] flex flex-col items-center select-none box-border">
++    <div className="w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] flex flex-col items-center select-none box-border">
+       {/* Phone Header Label */}
+       {!hideHeaderLabel && (
+         <div
+@@ -70,7 +70,7 @@ export function PhonePreview({
+ 
+       {/* Realistic Standard Smartphone Chassis (Responsive viewport-adaptive) */}
+       <div
+-        className="relative w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] h-[min(667px,calc(100dvh-2.5rem))] rounded-[28px] sm:rounded-[40px] p-1.5 sm:p-2.5 bg-gradient-to-b from-[#222736] via-[#141824] to-[#0A0D15] shadow-2xl shadow-black/80 ring-1 ring-white/15 border border-white/10 flex flex-col transition-all overflow-hidden shrink-0 box-border"
++        className="relative w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] h-[min(667px,calc(100dvh-2.5rem))] rounded-[32px] sm:rounded-[40px] p-2 sm:p-2.5 bg-gradient-to-b from-[#222736] via-[#141824] to-[#0A0D15] shadow-2xl shadow-black/80 ring-1 ring-white/15 border border-white/10 flex flex-col transition-all overflow-hidden shrink-0 box-border"
+       >
+ 
+         {/* Internal Screen Frame */}
+diff --git a/Avtive-Profiles-main/src/components/layout/AvtivePlatformHeader.tsx b/Avtive-Profiles-main/src/components/layout/AvtivePlatformHeader.tsx
+index ab48836..4b4d09e 100644
+--- a/Avtive-Profiles-main/src/components/layout/AvtivePlatformHeader.tsx
++++ b/Avtive-Profiles-main/src/components/layout/AvtivePlatformHeader.tsx
+@@ -115,21 +115,21 @@ export function AvtivePlatformHeader() {
+                         }
+                       }}
+                       className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-full text-xs font-semibold border transition-all cursor-pointer shadow-2xs ${pathname?.includes('/edit') || hasEditQuery
+-                          ? 'bg-slate-900 text-white dark:bg-white dark:text-black border-slate-900 dark:border-white'
+-                          : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300 dark:bg-[#161821] dark:hover:bg-[#1f222e] dark:text-white dark:border-white/15'
++                        ? 'bg-slate-900 text-white dark:bg-white dark:text-black border-slate-900 dark:border-white'
++                        : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300 dark:bg-[#161821] dark:hover:bg-[#1f222e] dark:text-white dark:border-white/15'
+                         }`}
+                       title="Open Profile Editor"
+                     >
+                       <Edit3 className="w-4 h-4" />
+-                      <span className="hidden sm:inline">Edit Profile</span>
++                      <span className="hidden sm:inline">Edit</span>
+                     </Link>
+                   )}
+ 
+                   <Link
+                     href="/dashboard"
+                     className={`hidden md:inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-full text-xs font-semibold border transition-all cursor-pointer shadow-2xs ${pathname === '/dashboard'
+-                        ? 'bg-slate-900 text-white dark:bg-white dark:text-black border-slate-900 dark:border-white'
+-                        : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300 dark:bg-[#161821] dark:hover:bg-[#1f222e] dark:text-white dark:border-white/15'
++                      ? 'bg-slate-900 text-white dark:bg-white dark:text-black border-slate-900 dark:border-white'
++                      : 'bg-white hover:bg-slate-100 text-slate-900 border-slate-300 dark:bg-[#161821] dark:hover:bg-[#1f222e] dark:text-white dark:border-white/15'
+                       }`}
+                     title="Workspaces Dashboard"
+                   >
+diff --git a/Avtive-Profiles-main/src/components/layout/DualScreenWorkspace.tsx b/Avtive-Profiles-main/src/components/layout/DualScreenWorkspace.tsx
+index 9aa7646..fbe93b4 100644
+--- a/Avtive-Profiles-main/src/components/layout/DualScreenWorkspace.tsx
++++ b/Avtive-Profiles-main/src/components/layout/DualScreenWorkspace.tsx
+@@ -185,7 +185,7 @@ export function DualScreenWorkspace({
+           <aside
+             aria-label="Mobile Working Screen"
+             className={`${mobileActiveView === 'preview' ? 'flex' : 'hidden xl:flex'
+-              } w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] min-w-0 shrink-0 flex-col items-center justify-start sticky top-2 sm:top-3 lg:top-4 self-center xl:self-start box-border transition-colors ${fillContainer ? 'my-1 xl:my-0 max-h-full' : 'my-auto'
++              } w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] min-w-0 shrink-0 flex-col items-center justify-start sticky top-2 sm:top-3 lg:top-4 self-center xl:self-start box-border transition-colors ${fillContainer ? 'my-1 xl:my-0 max-h-full' : 'my-auto'
+               }`}
+           >
+             {/* Mobile Floating Back-to-Workspace Banner (< xl only) */}
+@@ -206,10 +206,10 @@ export function DualScreenWorkspace({
+             </div>
+ 
+             {/* Smartphone Chassis Frame (Responsive, fits viewport height at 100% zoom) */}
+-            <div className={`w-full max-w-full min-[360px]:max-w-[356px] sm:max-w-[375px] 2xl:max-w-[390px] ${fillContainer
++            <div className={`w-full max-w-[340px] sm:max-w-[360px] 2xl:max-w-[375px] ${fillContainer
+               ? 'h-[min(667px,calc(100dvh-10.25rem))] xl:h-[min(667px,calc(100dvh-8.75rem))]'
+               : 'h-[min(667px,calc(100dvh-2rem))] sm:h-[min(667px,calc(100dvh-2.5rem))]'
+-              } rounded-[28px] sm:rounded-[38px] 2xl:rounded-[40px] border-[4px] sm:border-[6px] border-zinc-300 dark:border-zinc-800 bg-white dark:bg-black shadow-xl shadow-black/10 dark:shadow-2xl dark:shadow-black/80 flex flex-col overflow-hidden relative ring-1 ring-black/5 dark:ring-white/10 transition-colors box-border`}>
++              } rounded-[32px] sm:rounded-[38px] 2xl:rounded-[40px] border-[5px] sm:border-[6px] border-zinc-300 dark:border-zinc-800 bg-white dark:bg-black shadow-xl shadow-black/10 dark:shadow-2xl dark:shadow-black/80 flex flex-col overflow-hidden relative ring-1 ring-black/5 dark:ring-white/10 transition-colors box-border`}>
+ 
+               {/* Phone Top Notch / Dynamic Island + 9:41 Status Bar */}
+               <div className="w-full bg-zinc-100 dark:bg-black pt-2 px-4 pb-1 flex items-center justify-between text-[11px] font-mono font-semibold text-zinc-700 dark:text-zinc-300 shrink-0 border-b border-zinc-200 dark:border-zinc-800 select-none transition-colors">
+diff --git a/Avtive-Profiles-main/src/components/layout/HeaderNav.tsx b/Avtive-Profiles-main/src/components/layout/HeaderNav.tsx
+index 972b9c7..dc5483e 100644
+--- a/Avtive-Profiles-main/src/components/layout/HeaderNav.tsx
++++ b/Avtive-Profiles-main/src/components/layout/HeaderNav.tsx
+@@ -196,7 +196,7 @@ export function HeaderNav({
+             </div>
+           )}
+ 
+-          {/* Edit Profile Button (Visible only to authenticated profile owner in Preview mode) */}
++          {/* Edit Button (Visible only to authenticated profile owner in Preview mode) */}
+           {canEdit && !isEditing && !isSharing && onOpenEdit && (
+             <button
+               type="button"
+@@ -206,7 +206,7 @@ export function HeaderNav({
+               aria-label="Edit Profile"
+             >
+               <Edit3 className={`w-4 h-4 ${theme.accentText}`} />
+-              <span className="hidden lg:inline">Edit Profile</span>
++              <span className="hidden lg:inline">Edit</span>
+             </button>
+           )}
+ 
+@@ -267,11 +267,12 @@ export function HeaderNav({
+             <button
+               type="button"
+               onClick={onOpenShare}
+-              className={`w-9 h-9 sm:w-11 sm:h-11 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-xl ${theme.btnPrimary} font-bold text-xs shadow-xs transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
++              className={`h-9 sm:h-11 min-w-[36px] sm:min-w-[44px] ${isMobilePreview ? 'w-9 px-0' : 'px-2.5 lg:px-3.5'} rounded-xl ${theme.btnPrimary} font-bold text-xs shadow-xs transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center gap-1.5`}
+               title="Share Profile"
+               aria-label="Share Profile"
+             >
+               <Share2 className="w-4 h-4 shrink-0" />
++              {!isMobilePreview && <span className="hidden lg:inline">Share</span>}
+             </button>
+           )}
+ 
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/CompanyCard.tsx b/Avtive-Profiles-main/src/components/profile-sections/CompanyCard.tsx
+index 5041a3e..cfa3e9f 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/CompanyCard.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/CompanyCard.tsx
+@@ -252,7 +252,7 @@ export function CompanyCard({
+                   </span>
+                 )}
+               </div>
+-              <p className={`text-[11px] ${theme.textSecondary} truncate mt-0.5 font-medium`}>
++              <p className={`text-[11px] ${theme.textSecondary} break-words leading-snug mt-0.5 font-medium`}>
+                 {companyInfo?.tagline || 'Company Profile'}
+               </p>
+             </div>
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/CustomFieldsSection.tsx b/Avtive-Profiles-main/src/components/profile-sections/CustomFieldsSection.tsx
+index 86a55de..37f761b 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/CustomFieldsSection.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/CustomFieldsSection.tsx
+@@ -356,15 +356,12 @@ export function CustomFieldsSection({
+                 <div
+                   key={field.id}
+                   onClick={() => canEdit && onSelectSection?.('customFields', field.id)}
+-                  className={`min-w-0 p-3 rounded-xl border ${
+-                    !isFieldVisible
+-                      ? 'border-dashed border-amber-500/45 bg-amber-500/[0.04] opacity-70'
+-                      : 'border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02]'
+-                  } flex items-start gap-2.5 transition-all hover:border-black/10 dark:hover:border-white/20 ${
+-                    isMultiLine ? '@md:col-span-2' : ''
+-                  } ${
+-                    canEdit ? 'cursor-pointer group/cfitem hover:ring-2 hover:ring-zinc-900/20 dark:hover:ring-white/25 hover:bg-zinc-100/70 dark:hover:bg-white/[0.04]' : ''
+-                  }`}
++                  className={`min-w-0 p-3 rounded-xl border ${!isFieldVisible
++                    ? 'border-dashed border-amber-500/45 bg-amber-500/[0.04] opacity-70'
++                    : 'border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02]'
++                    } flex items-start gap-2.5 transition-all hover:border-black/10 dark:hover:border-white/20 ${isMultiLine ? '@md:col-span-2' : ''
++                    } ${canEdit ? 'cursor-pointer group/cfitem hover:ring-2 hover:ring-zinc-900/20 dark:hover:ring-white/25 hover:bg-zinc-100/70 dark:hover:bg-white/[0.04]' : ''
++                    }`}
+                   title={canEdit ? `Click to edit "${title}" in Studio` : undefined}
+                 >
+                   <div
+@@ -375,7 +372,7 @@ export function CustomFieldsSection({
+ 
+                   <div className="min-w-0 flex-1">
+                     <div className="flex items-center justify-between gap-1">
+-                      <span className={`block text-[10px] font-bold uppercase tracking-wider ${theme.textMuted} truncate`}>
++                      <span className={`block text-[10px] font-bold uppercase tracking-wider ${theme.textMuted} break-words`}>
+                         {title}
+                       </span>
+                       <div className="flex items-center gap-1 shrink-0">
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/DynamicSectionGroups.tsx b/Avtive-Profiles-main/src/components/profile-sections/DynamicSectionGroups.tsx
+index f65a0b1..f085775 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/DynamicSectionGroups.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/DynamicSectionGroups.tsx
+@@ -229,9 +229,9 @@ function SectionReorderCard({
+ 
+       {/* Section Title & Description */}
+       <div className="flex-1 min-w-0 text-left">
+-        <div className="flex items-center gap-2">
++        <div className="flex items-center gap-2 flex-wrap">
+           <h4
+-            className={`text-xs font-bold truncate ${
++            className={`text-xs font-bold break-words ${
+               isVisibleGroup
+                 ? 'text-slate-900 dark:text-white'
+                 : 'text-slate-600 dark:text-white/60 line-through decoration-slate-300 dark:decoration-white/20'
+@@ -245,7 +245,7 @@ function SectionReorderCard({
+             </span>
+           )}
+         </div>
+-        <p className="text-[11px] text-slate-400 dark:text-white/40 line-clamp-1">
++        <p className="text-[11px] text-slate-400 dark:text-white/40 break-words leading-snug">
+           {section.description}
+         </p>
+       </div>
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/EducationSection.tsx b/Avtive-Profiles-main/src/components/profile-sections/EducationSection.tsx
+index 4a4c7d7..bf562a1 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/EducationSection.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/EducationSection.tsx
+@@ -310,19 +310,19 @@ export function EducationSection({
+                   </div>
+ 
+                   {edu.grade && (
+-                    <p className={`text-[11px] ${theme.textSecondary} font-medium`}>
++                    <p className={`text-[11px] ${theme.textSecondary} font-medium break-words`}>
+                       Grade: {edu.grade}
+                     </p>
+                   )}
+ 
+                   {edu.activities && (
+-                    <p className={`text-[11px] ${theme.textSecondary} italic`}>
++                    <p className={`text-[11px] ${theme.textSecondary} italic break-words`}>
+                       Activities: {edu.activities}
+                     </p>
+                   )}
+ 
+                   {edu.description && (
+-                    <p className={`text-xs ${theme.textSecondary} leading-relaxed pt-1`}>
++                    <p className={`text-xs ${theme.textSecondary} leading-relaxed whitespace-pre-line break-words pt-1`}>
+                       {edu.description}
+                     </p>
+                   )}
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/ExperienceSection.tsx b/Avtive-Profiles-main/src/components/profile-sections/ExperienceSection.tsx
+index 8ade3b3..e46132a 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/ExperienceSection.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/ExperienceSection.tsx
+@@ -369,13 +369,13 @@ export function ExperienceSection({
+                   </div>
+ 
+                   {(exp.location || exp.locationType) && (
+-                    <p className={`text-[11px] ${theme.textSecondary} font-medium`}>
++                    <p className={`text-[11px] ${theme.textSecondary} font-medium break-words`}>
+                       {[exp.location, exp.locationType].filter(Boolean).join(' • ')}
+                     </p>
+                   )}
+ 
+                   {exp.description && (
+-                    <p className={`text-xs ${theme.textSecondary} leading-relaxed pt-1`}>
++                    <p className={`text-xs ${theme.textSecondary} leading-relaxed whitespace-pre-line break-words pt-1`}>
+                       {exp.description}
+                     </p>
+                   )}
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/HeroSection.tsx b/Avtive-Profiles-main/src/components/profile-sections/HeroSection.tsx
+index 2b3d6f6..fdb45a8 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/HeroSection.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/HeroSection.tsx
+@@ -3,7 +3,7 @@
+ import React from 'react';
+ import Link from 'next/link';
+ import { useRouter } from 'next/navigation';
+-import { Pencil, Camera, Globe, Mail, Phone, UserPlus, Share2, MessageSquare, Building2, Users, SlidersHorizontal, Loader2, Trash2, Contact, QrCode, Check, Sparkles } from 'lucide-react';
++import { Pencil, Camera, Globe, Mail, Phone, UserPlus, Share2, MessageSquare, Building2, Users, Loader2, Trash2, Contact, QrCode, Check, Sparkles } from 'lucide-react';
+ import { ProfileData, normalizeProfileType, SocialLink, CompanyInfo, ProfileTheme } from '@/types/profile';
+ import { ThemeConfig, getThemeConfig, PROFILE_THEMES } from '@/components/ui/themeStyles';
+ import { GithubIcon, LinkedInIcon, TwitterXIcon, WhatsAppIcon } from '@/components/ui/BrandIcons';
+@@ -499,98 +499,7 @@ export function HeroSection({
+ 
+         {/* Cover Edit Action Bar (single flex row prevents left/right overlap at 375px) */}
+         {isEditing && (
+-          <div className="absolute top-2.5 inset-x-2.5 @md:top-4 @md:inset-x-4 z-30 flex items-start justify-between gap-2 pointer-events-none">
+-            <div className="flex items-center shrink-0 pointer-events-auto">
+-              {/* If dedicated mobile view (e.g. mobile phone chassis): mobile button is ALWAYS visible */}
+-              {onToggleMobileSections && !onToggleDesktopSections && (
+-                <button
+-                  type="button"
+-                  onClick={(e) => {
+-                    e.stopPropagation();
+-                    onToggleMobileSections();
+-                  }}
+-                  aria-label="Toggle mobile profile sections slider"
+-                  aria-expanded={isMobileSectionsOpen}
+-                  className="flex min-h-[34px] @md:min-h-[38px] px-2.5 @md:px-3 py-1.5 rounded-full bg-black/80 hover:bg-black/95 text-white border border-white/20 shadow-lg items-center gap-1.5 transition-all cursor-pointer text-[11px] @md:text-xs font-semibold select-none group whitespace-nowrap"
+-                  title="Open Sections navigation slider"
+-                >
+-                  <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-300 group-hover:rotate-90 transition-transform duration-200" />
+-                  <span>Sections</span>
+-                </button>
+-              )}
+-
+-              {/* If dedicated desktop view: desktop button is ALWAYS visible */}
+-              {onToggleDesktopSections && !onToggleMobileSections && (
+-                <button
+-                  type="button"
+-                  onClick={(e) => {
+-                    e.stopPropagation();
+-                    onToggleDesktopSections();
+-                  }}
+-                  aria-label="Toggle desktop profile sections slider"
+-                  aria-expanded={isDesktopSectionsOpen}
+-                  className="flex min-h-[34px] @md:min-h-[38px] px-2.5 @md:px-3 py-1.5 rounded-full bg-black/80 hover:bg-black/95 text-white border border-white/20 shadow-lg items-center gap-1.5 transition-all cursor-pointer text-[11px] @md:text-xs font-semibold select-none group whitespace-nowrap"
+-                  title="Open Sections navigation slider"
+-                >
+-                  <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-300 group-hover:rotate-90 transition-transform duration-200" />
+-                  <span>Sections</span>
+-                </button>
+-              )}
+-
+-              {/* If both provided (responsive desktop view): mobile button on < lg, desktop button on >= lg */}
+-              {onToggleMobileSections && onToggleDesktopSections && (
+-                <>
+-                  <button
+-                    type="button"
+-                    onClick={(e) => {
+-                      e.stopPropagation();
+-                      onToggleMobileSections();
+-                    }}
+-                    aria-label="Toggle mobile profile sections slider"
+-                    aria-expanded={isMobileSectionsOpen}
+-                    className="flex lg:hidden min-h-[34px] @md:min-h-[38px] px-2.5 @md:px-3 py-1.5 rounded-full bg-black/80 hover:bg-black/95 text-white border border-white/20 shadow-lg items-center gap-1.5 transition-all cursor-pointer text-[11px] @md:text-xs font-semibold select-none group whitespace-nowrap"
+-                    title="Open Sections navigation slider"
+-                  >
+-                    <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-300 group-hover:rotate-90 transition-transform duration-200" />
+-                    <span>Sections</span>
+-                  </button>
+-
+-                  <button
+-                    type="button"
+-                    onClick={(e) => {
+-                      e.stopPropagation();
+-                      onToggleDesktopSections();
+-                    }}
+-                    aria-label="Toggle desktop profile sections slider"
+-                    aria-expanded={isDesktopSectionsOpen}
+-                    className="hidden lg:flex min-h-[34px] @md:min-h-[38px] px-2.5 @md:px-3 py-1.5 rounded-full bg-black/80 hover:bg-black/95 text-white border border-white/20 shadow-lg items-center gap-1.5 transition-all cursor-pointer text-[11px] @md:text-xs font-semibold select-none group whitespace-nowrap"
+-                    title="Open Sections navigation slider"
+-                  >
+-                    <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-300 group-hover:rotate-90 transition-transform duration-200" />
+-                    <span>Sections</span>
+-                  </button>
+-                </>
+-              )}
+-
+-              {/* Fallback if legacy toggle handlers provided without mobile/desktop split */}
+-              {!onToggleMobileSections && !onToggleDesktopSections && (onToggleSectionsDrawer || onToggleSections) && (
+-                <button
+-                  type="button"
+-                  onClick={(e) => {
+-                    e.stopPropagation();
+-                    (onToggleSectionsDrawer || onToggleSections)?.();
+-                  }}
+-                  aria-label="Toggle profile sections slider"
+-                  aria-expanded={isSectionsDrawerOpen || isSidebarOpen}
+-                  className="flex min-h-[34px] @md:min-h-[38px] px-2.5 @md:px-3 py-1.5 rounded-full bg-black/80 hover:bg-black/95 text-white border border-white/20 shadow-lg items-center gap-1.5 transition-all cursor-pointer text-[11px] @md:text-xs font-semibold select-none group whitespace-nowrap"
+-                  title="Open Sections navigation slider"
+-                >
+-                  <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-300 group-hover:rotate-90 transition-transform duration-200" />
+-                  <span>Sections</span>
+-                </button>
+-              )}
+-            </div>
+-
++          <div className="absolute top-2.5 inset-x-2.5 @md:top-4 @md:inset-x-4 z-30 flex items-start justify-end gap-2 pointer-events-none">
+             <div className="flex flex-wrap items-center justify-end gap-1.5 @md:gap-2 min-w-0 pointer-events-auto transition-opacity opacity-95 hover:opacity-100">
+               {onOpenBackgroundSelector && (
+                 <button
+@@ -642,6 +551,8 @@ export function HeroSection({
+           </div>
+         )}
+ 
++
++
+         {/* Cover Header Controls: Multi-Role Persona Switcher & Edit Icon (Owner Only in Public/Preview View) */}
+         {canEdit && !isEditing && (
+           <div className={`absolute ${isMobilePreview ? 'top-3 right-3' : 'top-3 right-3 @md:top-4 @md:right-5'} flex items-center gap-2 z-20`}>
+@@ -668,649 +579,644 @@ export function HeroSection({
+       {/* 2. Identity Header */}
+       <div className={`${isMobilePreview ? 'px-4' : 'px-4 @md:px-6 @2xl:px-8'} pb-6 ${allowPhotoDisplay ? (isMobilePreview ? '-mt-10' : '-mt-10 @md:-mt-14 @2xl:-mt-18') : (isMobilePreview ? 'pt-5' : 'pt-5 @md:pt-6')} relative z-10 space-y-4`}>
+         {/* Profile Photo / Company Logo */}
+-        {
+-          allowPhotoDisplay && avatarUrl && (
+-            isCompany ? (
+-              /* Corporate Logo Frame */
+-              <div
+-                onClick={() => {
+-                  if (isEditing) {
+-                    avatarInputRef.current?.click();
+-                  } else if (canEdit) {
+-                    onOpenEdit?.();
++        {allowPhotoDisplay && avatarUrl && (
++          isCompany ? (
++            /* Corporate Logo Frame */
++            <div
++              onClick={() => {
++                if (isEditing) {
++                  avatarInputRef.current?.click();
++                } else if (canEdit) {
++                  onOpenEdit?.();
++                }
++              }}
++              className={`relative ${isMobilePreview ? 'w-20 h-20 rounded-2xl p-1.5' : 'w-20 h-20 @md:w-28 @md:h-28 @2xl:w-36 @2xl:h-36 rounded-2xl @md:rounded-3xl p-1.5 @md:p-2.5'} overflow-hidden border-4 border-white dark:border-[#18181B] shadow-xl bg-white dark:bg-zinc-900 shrink-0 flex items-center justify-center ${canEdit || isEditing ? 'cursor-pointer group/avatar hover:ring-4 hover:ring-zinc-900/20 dark:hover:ring-white/25 transition-all' : ''
++                }`}
++              title={isEditing ? 'Click to change logo' : canEdit ? 'Click to edit profile' : undefined}
++            >
++              <img
++                src={avatarUrl}
++                alt={profile.name}
++                onError={(e) => {
++                  if (!e.currentTarget.dataset.fallbackApplied) {
++                    e.currentTarget.dataset.fallbackApplied = '1';
++                    e.currentTarget.src = DEFAULT_AVATAR;
+                   }
+                 }}
+-                className={`relative ${isMobilePreview ? 'w-20 h-20 rounded-2xl p-1.5' : 'w-20 h-20 @md:w-28 @md:h-28 @2xl:w-36 @2xl:h-36 rounded-2xl @md:rounded-3xl p-1.5 @md:p-2.5'} overflow-hidden border-4 border-white dark:border-[#18181B] shadow-xl bg-white dark:bg-zinc-900 shrink-0 flex items-center justify-center ${canEdit || isEditing ? 'cursor-pointer group/avatar hover:ring-4 hover:ring-zinc-900/20 dark:hover:ring-white/25 transition-all' : ''
+-                  }`}
+-                title={isEditing ? 'Click to change logo' : canEdit ? 'Click to edit profile' : undefined}
+-              >
+-                <img
+-                  src={avatarUrl}
+-                  alt={profile.name}
+-                  onError={(e) => {
+-                    if (!e.currentTarget.dataset.fallbackApplied) {
+-                      e.currentTarget.dataset.fallbackApplied = '1';
+-                      e.currentTarget.src = DEFAULT_AVATAR;
+-                    }
+-                  }}
+-                  className="w-full h-full object-contain rounded-xl @md:rounded-2xl"
+-                />
+-                {(canEdit || isEditing) && (
+-                  <div className={`absolute inset-0 bg-black/50 flex flex-col items-center justify-center text-white rounded-2xl @md:rounded-3xl transition-opacity ${isEditing ? 'opacity-85 hover:opacity-100' : 'opacity-0 group-hover/avatar:opacity-100'
+-                    }`}>
+-                    {isUploadingAvatar ? (
+-                      <>
+-                        <Loader2 className="w-4 h-4 @md:w-5 @md:h-5 drop-shadow-md text-white animate-spin" />
+-                        <span className="text-[9px] @md:text-[10px] font-bold mt-0.5">Uploading...</span>
+-                      </>
+-                    ) : (
+-                      <>
+-                        <Camera className="w-4 h-4 @md:w-5 @md:h-5 drop-shadow-md text-white" />
+-                        <span className="text-[9px] @md:text-[10px] font-bold mt-0.5">{isEditing ? 'Change Logo' : 'Edit Logo'}</span>
+-                      </>
+-                    )}
+-                  </div>
+-                )}
+-              </div>
+-            ) : (
+-              /* Individual Circular Headshot */
+-              <div
+-                onClick={() => {
+-                  if (isEditing) {
+-                    avatarInputRef.current?.click();
+-                  } else if (canEdit) {
+-                    onOpenEdit?.();
++                className="w-full h-full object-contain rounded-xl @md:rounded-2xl"
++              />
++              {(canEdit || isEditing) && (
++                <div className={`absolute inset-0 bg-black/50 flex flex-col items-center justify-center text-white rounded-2xl @md:rounded-3xl transition-opacity ${isEditing ? 'opacity-85 hover:opacity-100' : 'opacity-0 group-hover/avatar:opacity-100'
++                  }`}>
++                  {isUploadingAvatar ? (
++                    <>
++                      <Loader2 className="w-4 h-4 @md:w-5 @md:h-5 drop-shadow-md text-white animate-spin" />
++                      <span className="text-[9px] @md:text-[10px] font-bold mt-0.5">Uploading...</span>
++                    </>
++                  ) : (
++                    <>
++                      <Camera className="w-4 h-4 @md:w-5 @md:h-5 drop-shadow-md text-white" />
++                      <span className="text-[9px] @md:text-[10px] font-bold mt-0.5">{isEditing ? 'Change Logo' : 'Edit Logo'}</span>
++                    </>
++                  )}
++                </div>
++              )}
++            </div>
++          ) : (
++            /* Individual Circular Headshot */
++            <div
++              onClick={() => {
++                if (isEditing) {
++                  avatarInputRef.current?.click();
++                } else if (canEdit) {
++                  onOpenEdit?.();
++                }
++              }}
++              className={`relative ${isMobilePreview ? 'w-20 h-20' : 'w-20 h-20 @md:w-28 @md:h-28 @2xl:w-36 @2xl:h-36'} rounded-full overflow-hidden border-4 border-white dark:border-[#18181B] shadow-md bg-zinc-100 dark:bg-zinc-800 shrink-0 ${canEdit || isEditing ? 'cursor-pointer group/avatar hover:ring-4 hover:ring-zinc-900/20 dark:hover:ring-white/25 transition-all' : ''
++                }`}
++              title={isEditing ? 'Click to change photo' : canEdit ? 'Click to edit profile' : undefined}
++            >
++              <img
++                src={avatarUrl}
++                alt={profile.name}
++                onError={(e) => {
++                  if (!e.currentTarget.dataset.fallbackApplied) {
++                    e.currentTarget.dataset.fallbackApplied = '1';
++                    e.currentTarget.src = DEFAULT_AVATAR;
+                   }
+                 }}
+-                className={`relative ${isMobilePreview ? 'w-20 h-20' : 'w-20 h-20 @md:w-28 @md:h-28 @2xl:w-36 @2xl:h-36'} rounded-full overflow-hidden border-4 border-white dark:border-[#18181B] shadow-md bg-zinc-100 dark:bg-zinc-800 shrink-0 ${canEdit || isEditing ? 'cursor-pointer group/avatar hover:ring-4 hover:ring-zinc-900/20 dark:hover:ring-white/25 transition-all' : ''
+-                  }`}
+-                title={isEditing ? 'Click to change photo' : canEdit ? 'Click to edit profile' : undefined}
+-              >
+-                <img
+-                  src={avatarUrl}
+-                  alt={profile.name}
+-                  onError={(e) => {
+-                    if (!e.currentTarget.dataset.fallbackApplied) {
+-                      e.currentTarget.dataset.fallbackApplied = '1';
+-                      e.currentTarget.src = DEFAULT_AVATAR;
+-                    }
+-                  }}
+-                  className="w-full h-full object-cover"
+-                />
+-                {(canEdit || isEditing) && (
+-                  <div className={`absolute inset-0 bg-black/50 flex flex-col items-center justify-center text-white transition-opacity ${isEditing ? 'opacity-85 hover:opacity-100' : 'opacity-0 group-hover/avatar:opacity-100'
+-                    }`}>
+-                    {isUploadingAvatar ? (
+-                      <>
+-                        <Loader2 className="w-4 h-4 @md:w-5 @md:h-5 drop-shadow-md text-white animate-spin" />
+-                        <span className="text-[9px] @md:text-[10px] font-bold mt-0.5">Uploading...</span>
+-                      </>
+-                    ) : (
+-                      <>
+-                        <Camera className="w-4 h-4 @md:w-5 @md:h-5 drop-shadow-md text-white" />
+-                        <span className="text-[9px] @md:text-[10px] font-bold mt-0.5">{isEditing ? 'Change Photo' : 'Edit Photo'}</span>
+-                      </>
+-                    )}
+-                  </div>
+-                )}
+-              </div>
+-            )
+-          )
+-        }
+-        {
+-          isEditing && (heroDraft.avatar || profile.avatar) && (
+-            <div className="pt-2 pb-1">
+-              <button
+-                type="button"
+-                onClick={handleRemoveAvatar}
+-                className="inline-flex min-h-[44px] items-center gap-1.5 px-3.5 py-2 rounded-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/20 text-xs font-semibold transition-all cursor-pointer select-none"
+-                title="Remove profile photo"
+-              >
+-                <Trash2 className="w-4 h-4" />
+-                <span>Remove Photo</span>
+-              </button>
++                className="w-full h-full object-cover"
++              />
++              {(canEdit || isEditing) && (
++                <div className={`absolute inset-0 bg-black/50 flex flex-col items-center justify-center text-white transition-opacity ${isEditing ? 'opacity-85 hover:opacity-100' : 'opacity-0 group-hover/avatar:opacity-100'
++                  }`}>
++                  {isUploadingAvatar ? (
++                    <>
++                      <Loader2 className="w-4 h-4 @md:w-5 @md:h-5 drop-shadow-md text-white animate-spin" />
++                      <span className="text-[9px] @md:text-[10px] font-bold mt-0.5">Uploading...</span>
++                    </>
++                  ) : (
++                    <>
++                      <Camera className="w-4 h-4 @md:w-5 @md:h-5 drop-shadow-md text-white" />
++                      <span className="text-[9px] @md:text-[10px] font-bold mt-0.5">{isEditing ? 'Change Photo' : 'Edit Photo'}</span>
++                    </>
++                  )}
++                </div>
++              )}
+             </div>
+           )
+-        }
++        )}
++        {isEditing && (heroDraft.avatar || profile.avatar) && (
++          <div className="pt-2 pb-1">
++            <button
++              type="button"
++              onClick={handleRemoveAvatar}
++              className="inline-flex min-h-[44px] items-center gap-1.5 px-3.5 py-2 rounded-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/20 text-xs font-semibold transition-all cursor-pointer select-none"
++              title="Remove profile photo"
++            >
++              <Trash2 className="w-4 h-4" />
++              <span>Remove Photo</span>
++            </button>
++          </div>
++        )}
+ 
+         {/* Profile Role Badge & Name */}
+-        {
+-          sharing.nameAndTitle !== false && (
+-            <div className="space-y-2 pt-1">
+-              <div className="flex items-center gap-2">
+-                {isCompany ? (
+-                  <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800">
+-                    <Building2 className="w-3.5 h-3.5" />
+-                    <span>Company · Organization</span>
+-                  </div>
+-                ) : (
+-                  <div className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-black/5 dark:bg-white/10 text-slate-700 dark:text-zinc-300 border border-black/5 dark:border-white/10">
+-                    {typeBadgeLabel}
+-                  </div>
+-                )}
+-              </div>
++        {sharing.nameAndTitle !== false && (
++          <div className="space-y-2 pt-1">
++            <div className="flex items-center gap-2">
++              {isCompany ? (
++                <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800">
++                  <Building2 className="w-3.5 h-3.5" />
++                  <span>Company · Organization</span>
++                </div>
++              ) : (
++                <div className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-black/5 dark:bg-white/10 text-slate-700 dark:text-zinc-300 border border-black/5 dark:border-white/10">
++                  {typeBadgeLabel}
++                </div>
++              )}
++            </div>
+ 
+-              {/* In-Place Name and Username/Slug Input or Heading */}
+-              {isEditing ? (
+-                <div className="space-y-3 pt-1">
+-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+-                    <div>
+-                      <FormLabel required>Full Name / Display Name</FormLabel>
++            {/* In-Place Name and Username/Slug Input or Heading */}
++            {isEditing ? (
++              <div className="space-y-3 pt-1">
++                <div className={`grid ${isMobilePreview ? 'grid-cols-1' : 'grid-cols-1 @md:grid-cols-2'} gap-2.5`}>
++                  <div>
++                    <FormLabel required>Full Name / Display Name</FormLabel>
++                    <FormInput
++                      value={heroDraft.name}
++                      onChange={(val) => syncHeroField({ name: val }, [['name', val]])}
++                      placeholder="Your Full Name"
++                    />
++                  </div>
++                  <div>
++                    <FormLabel>Username / Slug</FormLabel>
++                    <div className="relative">
++                      <span className="absolute left-3 top-2.5 text-xs text-slate-400 font-mono">@</span>
+                       <FormInput
+-                        value={heroDraft.name}
+-                        onChange={(val) => syncHeroField({ name: val }, [['name', val]])}
+-                        placeholder="Your Full Name"
++                        value={heroDraft.username}
++                        onChange={(val) => {
++                          const cleanSlug = val.toLowerCase().replace(/[^a-z0-9_-]/g, '');
++                          syncHeroField(
++                            { username: cleanSlug, slug: cleanSlug },
++                            [['username', cleanSlug], ['slug', cleanSlug]]
++                          );
++                        }}
++                        placeholder="username"
++                        className="pl-7 font-mono"
+                       />
+                     </div>
+-                    <div>
+-                      <FormLabel>Username / Slug</FormLabel>
+-                      <div className="relative">
+-                        <span className="absolute left-3 top-2.5 text-xs text-slate-400 font-mono">@</span>
+-                        <FormInput
+-                          value={heroDraft.username}
+-                          onChange={(val) => {
+-                            const cleanSlug = val.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+-                            syncHeroField(
+-                              { username: cleanSlug, slug: cleanSlug },
+-                              [['username', cleanSlug], ['slug', cleanSlug]]
+-                            );
+-                          }}
+-                          placeholder="username"
+-                          className="pl-7 font-mono"
+-                        />
+-                      </div>
+-                    </div>
+                   </div>
++                </div>
++
++                <div>
++                  <FormLabel>Professional Title / Role</FormLabel>
++                  <FormInput
++                    value={heroDraft.designation}
++                    onChange={(val) =>
++                      syncHeroField(
++                        { designation: val, profession: val, professionalTitle: val },
++                        [['professionalTitle', val]]
++                      )
++                    }
++                    placeholder="e.g. Senior Software Engineer"
++                  />
++                </div>
++
++                <div>
++                  <FormLabel>Headline</FormLabel>
++                  <FormInput
++                    value={heroDraft.headline}
++                    onChange={(val) => syncHeroField({ headline: val }, [['headline', val]])}
++                    placeholder="e.g. Building next-gen software at Acme | Ex-Google"
++                  />
++                </div>
+ 
++                <div className={`grid ${isMobilePreview ? 'grid-cols-1' : 'grid-cols-1 @md:grid-cols-2'} gap-2.5`}>
+                   <div>
+-                    <FormLabel>Professional Title / Role</FormLabel>
++                    <FormLabel>Pronouns</FormLabel>
+                     <FormInput
+-                      value={heroDraft.designation}
+-                      onChange={(val) =>
+-                        syncHeroField(
+-                          { designation: val, profession: val, professionalTitle: val },
+-                          [['professionalTitle', val]]
+-                        )
+-                      }
+-                      placeholder="e.g. Senior Software Engineer"
++                      value={heroDraft.pronouns}
++                      onChange={(val) => syncHeroField({ pronouns: val }, [['pronouns', val]])}
++                      placeholder="e.g. they/them, she/her, he/him"
+                     />
+                   </div>
+-
+                   <div>
+-                    <FormLabel>Headline</FormLabel>
++                    <FormLabel>Status Badge</FormLabel>
+                     <FormInput
+-                      value={heroDraft.headline}
+-                      onChange={(val) => syncHeroField({ headline: val }, [['headline', val]])}
+-                      placeholder="e.g. Building next-gen software at Acme | Ex-Google"
++                      value={heroDraft.statusBadge}
++                      onChange={(val) => syncHeroField({ statusBadge: val }, [['statusBadge', val]])}
++                      placeholder="e.g. Available, Open for Mentorship"
+                     />
+                   </div>
++                </div>
+ 
+-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+-                    <div>
+-                      <FormLabel>Pronouns</FormLabel>
+-                      <FormInput
+-                        value={heroDraft.pronouns}
+-                        onChange={(val) => syncHeroField({ pronouns: val }, [['pronouns', val]])}
+-                        placeholder="e.g. they/them, she/her, he/him"
+-                      />
+-                    </div>
+-                    <div>
+-                      <FormLabel>Status Badge</FormLabel>
+-                      <FormInput
+-                        value={heroDraft.statusBadge}
+-                        onChange={(val) => syncHeroField({ statusBadge: val }, [['statusBadge', val]])}
+-                        placeholder="e.g. Available, Open for Mentorship"
+-                      />
+-                    </div>
++                <div className={`grid ${isMobilePreview ? 'grid-cols-1' : 'grid-cols-1 @md:grid-cols-2'} gap-2.5`}>
++                  <div>
++                    <FormLabel>Department</FormLabel>
++                    <FormInput
++                      value={heroDraft.department}
++                      onChange={(val) => syncHeroField({ department: val }, [['department', val]])}
++                      placeholder="e.g. Engineering / Product"
++                    />
+                   </div>
+-
+-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+-                    <div>
+-                      <FormLabel>Department</FormLabel>
+-                      <FormInput
+-                        value={heroDraft.department}
+-                        onChange={(val) => syncHeroField({ department: val }, [['department', val]])}
+-                        placeholder="e.g. Engineering / Product"
+-                      />
+-                    </div>
+-                    <div>
+-                      <FormLabel>Industry</FormLabel>
+-                      <FormInput
+-                        value={heroDraft.industry}
+-                        onChange={(val) => syncHeroField({ industry: val }, [['industry', val]])}
+-                        placeholder="e.g. Software Development, Financial Services"
+-                      />
+-                    </div>
++                  <div>
++                    <FormLabel>Industry</FormLabel>
++                    <FormInput
++                      value={heroDraft.industry}
++                      onChange={(val) => syncHeroField({ industry: val }, [['industry', val]])}
++                      placeholder="e.g. Software Development, Financial Services"
++                    />
+                   </div>
++                </div>
+ 
+-                  {/* Open to Work Configuration */}
+-                  <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2">
+-                    <div className="flex items-center gap-2">
+-                      <input
+-                        type="checkbox"
+-                        id="hero-open-to-work"
+-                        checked={Boolean(heroDraft.openToWork?.enabled)}
+-                        onChange={(e) => {
+-                          const nextOpen = {
+-                            ...(heroDraft.openToWork || { roles: [] }),
+-                            enabled: e.target.checked,
+-                          };
+-                          syncHeroField({ openToWork: nextOpen }, [['openToWork', nextOpen]]);
+-                        }}
+-                        className="rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
+-                      />
+-                      <label htmlFor="hero-open-to-work" className="text-xs font-bold text-emerald-700 dark:text-emerald-400 cursor-pointer">
+-                        Show &ldquo;Open to work&rdquo; badge
+-                      </label>
+-                    </div>
+-                    {heroDraft.openToWork?.enabled && (
+-                      <div>
+-                        <FormLabel>Target Job Titles / Roles (comma-separated)</FormLabel>
+-                        <FormInput
+-                          value={Array.isArray(heroDraft.openToWork.roles) ? heroDraft.openToWork.roles.join(', ') : ''}
+-                          onChange={(val) => {
+-                            const parsedRoles = val.split(',').map((r) => r.trim()).filter(Boolean);
+-                            const nextOpen = { ...(heroDraft.openToWork || {}), enabled: true, roles: parsedRoles };
+-                            syncHeroField({ openToWork: nextOpen }, [['openToWork', nextOpen]]);
+-                          }}
+-                          placeholder="e.g. Software Engineer, Tech Lead, Engineering Manager"
+-                        />
+-                      </div>
+-                    )}
++                {/* Open to Work Configuration */}
++                <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2">
++                  <div className="flex items-center gap-2">
++                    <input
++                      type="checkbox"
++                      id="hero-open-to-work"
++                      checked={Boolean(heroDraft.openToWork?.enabled)}
++                      onChange={(e) => {
++                        const nextOpen = {
++                          ...(heroDraft.openToWork || { roles: [] }),
++                          enabled: e.target.checked,
++                        };
++                        syncHeroField({ openToWork: nextOpen }, [['openToWork', nextOpen]]);
++                      }}
++                      className="rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
++                    />
++                    <label htmlFor="hero-open-to-work" className="text-xs font-bold text-emerald-700 dark:text-emerald-400 cursor-pointer">
++                      Show &ldquo;Open to work&rdquo; badge
++                    </label>
+                   </div>
+-
+-                  {/* Custom CTA Button Configuration */}
+-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
++                  {heroDraft.openToWork?.enabled && (
+                     <div>
+-                      <FormLabel>Custom CTA Button Label</FormLabel>
++                      <FormLabel>Target Job Titles / Roles (comma-separated)</FormLabel>
+                       <FormInput
+-                        value={heroDraft.customCta?.label || ''}
++                        value={Array.isArray(heroDraft.openToWork.roles) ? heroDraft.openToWork.roles.join(', ') : ''}
+                         onChange={(val) => {
+-                          const nextCta = { ...(heroDraft.customCta || {}), label: val };
+-                          syncHeroField({ customCta: nextCta }, [['customCta', nextCta]]);
+-                        }}
+-                        placeholder="e.g. Visit my Portfolio, Book a Call"
+-                      />
+-                    </div>
+-                    <div>
+-                      <FormLabel>Custom CTA Button URL</FormLabel>
+-                      <FormInput
+-                        value={heroDraft.customCta?.url || ''}
+-                        onChange={(val) => {
+-                          const nextCta = { ...(heroDraft.customCta || {}), url: val };
+-                          syncHeroField({ customCta: nextCta }, [['customCta', nextCta]]);
++                          const parsedRoles = val.split(',').map((r) => r.trim()).filter(Boolean);
++                          const nextOpen = { ...(heroDraft.openToWork || {}), enabled: true, roles: parsedRoles };
++                          syncHeroField({ openToWork: nextOpen }, [['openToWork', nextOpen]]);
+                         }}
+-                        placeholder="https://cal.com/... or https://..."
++                        placeholder="e.g. Software Engineer, Tech Lead, Engineering Manager"
+                       />
+                     </div>
+-                  </div>
+-
+-                  {isCompany && (
+-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+-                      <div>
+-                        <FormLabel>Team Size</FormLabel>
+-                        <FormInput
+-                          value={heroDraft.companyInfo?.employeeCount || ''}
+-                          onChange={(val) => {
+-                            const nextCompany = { ...(heroDraft.companyInfo || {}), employeeCount: val };
+-                            syncHeroField({ companyInfo: nextCompany }, [['companyInfo', nextCompany]]);
+-                          }}
+-                          placeholder="e.g. 20-50 Employees"
+-                        />
+-                      </div>
+-                    </div>
+                   )}
++                </div>
+ 
++                {/* Custom CTA Button Configuration */}
++                <div className={`grid ${isMobilePreview ? 'grid-cols-1' : 'grid-cols-1 @md:grid-cols-2'} gap-2.5`}>
++                  <div>
++                    <FormLabel>Custom CTA Button Label</FormLabel>
++                    <FormInput
++                      value={heroDraft.customCta?.label || ''}
++                      onChange={(val) => {
++                        const nextCta = { ...(heroDraft.customCta || {}), label: val };
++                        syncHeroField({ customCta: nextCta }, [['customCta', nextCta]]);
++                      }}
++                      placeholder="e.g. Visit my Portfolio, Book a Call"
++                    />
++                  </div>
+                   <div>
+-                    <FormLabel>Tagline / Motto</FormLabel>
++                    <FormLabel>Custom CTA Button URL</FormLabel>
+                     <FormInput
+-                      value={heroDraft.tagline}
+-                      onChange={(val) => syncHeroField({ tagline: val }, [['tagline', val]])}
+-                      placeholder="Tagline or motto (e.g. Building next-generation digital identities)"
++                      value={heroDraft.customCta?.url || ''}
++                      onChange={(val) => {
++                        const nextCta = { ...(heroDraft.customCta || {}), url: val };
++                        syncHeroField({ customCta: nextCta }, [['customCta', nextCta]]);
++                      }}
++                      placeholder="https://cal.com/... or https://..."
+                     />
+                   </div>
++                </div>
+ 
+-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
++                {isCompany && (
++                  <div className={`grid ${isMobilePreview ? 'grid-cols-1' : 'grid-cols-1 @md:grid-cols-2'} gap-2.5`}>
+                     <div>
+-                      <FormLabel>City / State</FormLabel>
++                      <FormLabel>Team Size</FormLabel>
+                       <FormInput
+-                        value={heroDraft.location}
+-                        onChange={(val) => syncHeroField({ location: val }, [['location', val]])}
+-                        placeholder="e.g. San Francisco, CA"
+-                      />
+-                    </div>
+-                    <div>
+-                      <FormLabel>Country</FormLabel>
+-                      <SearchableCombobox
+-                        options={COUNTRIES}
+-                        value={heroDraft.country}
+-                        onChange={(val) => syncHeroField({ country: val as string }, [['country', val as string]])}
+-                        placeholder="Select Country..."
++                        value={heroDraft.companyInfo?.employeeCount || ''}
++                        onChange={(val) => {
++                          const nextCompany = { ...(heroDraft.companyInfo || {}), employeeCount: val };
++                          syncHeroField({ companyInfo: nextCompany }, [['companyInfo', nextCompany]]);
++                        }}
++                        placeholder="e.g. 20-50 Employees"
+                       />
+                     </div>
+                   </div>
++                )}
++
++                <div>
++                  <FormLabel>Tagline / Motto</FormLabel>
++                  <FormInput
++                    value={heroDraft.tagline}
++                    onChange={(val) => syncHeroField({ tagline: val }, [['tagline', val]])}
++                    placeholder="Tagline or motto (e.g. Building next-generation digital identities)"
++                  />
++                </div>
+ 
++                <div className={`grid ${isMobilePreview ? 'grid-cols-1' : 'grid-cols-1 @md:grid-cols-2'} gap-2.5`}>
+                   <div>
+-                    <FormLabel>Quick Bio</FormLabel>
+-                    <FormTextarea
+-                      rows={2}
+-                      value={heroDraft.shortBio}
+-                      onChange={(val) => syncHeroField({ shortBio: val }, [['shortBio', val]])}
+-                      placeholder="A concise overview of your background or focus..."
++                    <FormLabel>City / State</FormLabel>
++                    <FormInput
++                      value={heroDraft.location}
++                      onChange={(val) => syncHeroField({ location: val }, [['location', val]])}
++                      placeholder="e.g. San Francisco, CA"
+                     />
+                   </div>
+-
+-                  {/* Profile Appearance Style Selector (keeps card styling editable in place) */}
+-                  <div className={`p-3 rounded-2xl border ${theme.cardBorder} ${theme.subCardBg} space-y-2`}>
+-                    <span className={`text-xs font-semibold ${theme.textPrimary} block`}>
+-                      Profile Card Surface Style
+-                    </span>
+-                    <div className="grid grid-cols-2 @md:grid-cols-4 gap-2">
+-                      {(['editorial', 'dark', 'cyber', 'luxe'] as ProfileTheme[]).map((themeId) => {
+-                        const cfg = PROFILE_THEMES[themeId];
+-                        const currentThemeKey = profile.theme || 'editorial';
+-                        const isSel =
+-                          currentThemeKey === themeId ||
+-                          (themeId === 'editorial' && currentThemeKey === 'default');
+-                        return (
+-                          <button
+-                            key={themeId}
+-                            type="button"
+-                            onClick={() => onUpdateField?.('theme', themeId)}
+-                            className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold text-left truncate transition-all cursor-pointer ${isSel
+-                              ? `${theme.btnPrimary}`
+-                              : `${theme.cardBg} ${theme.cardBorder} ${theme.textSecondary}`
+-                              }`}
+-                          >
+-                            {cfg?.name || themeId}
+-                          </button>
+-                        );
+-                      })}
+-                    </div>
++                  <div>
++                    <FormLabel>Country</FormLabel>
++                    <SearchableCombobox
++                      options={COUNTRIES}
++                      value={heroDraft.country}
++                      onChange={(val) => syncHeroField({ country: val as string }, [['country', val as string]])}
++                      placeholder="Select Country..."
++                    />
+                   </div>
++                </div>
+ 
+-                  {/* Inline Profile Visibility & Connection Permissions */}
+-                  <ProfileVisibilityCard
+-                    value={profile.profileVisibility === 'private' ? 'private' : 'public'}
+-                    onChange={(val) => onUpdateField?.('profileVisibility', val)}
+-                    theme={theme}
+-                  />
+-                  <AudiencePermissionsCard
+-                    profile={profile}
+-                    theme={theme}
+-                    onUpdateField={(field, val) => onUpdateField?.(field, val)}
++                <div>
++                  <FormLabel>Quick Bio</FormLabel>
++                  <FormTextarea
++                    rows={2}
++                    value={heroDraft.shortBio}
++                    onChange={(val) => syncHeroField({ shortBio: val }, [['shortBio', val]])}
++                    placeholder="A concise overview of your background or focus..."
+                   />
++                </div>
+ 
+-                  {/* Profile Introduction Media inside Edit Form */}
+-                  <ProfileIntroductionMediaSection
+-                    profile={profile}
+-                    isEditing={isEditing}
+-                    canEdit={canEdit}
+-                    theme={theme}
+-                    onUpdateField={onUpdateField}
+-                    onSavePartial={onSavePartial}
+-                    onOpenEdit={onOpenEdit}
+-                  />
++                {/* Profile Appearance Style Selector (keeps card styling editable in place) */}
++                <div className={`p-3 rounded-2xl border ${theme.cardBorder} ${theme.subCardBg} space-y-2`}>
++                  <span className={`text-xs font-semibold ${theme.textPrimary} block`}>
++                    Profile Card Surface Style
++                  </span>
++                  <div className="grid grid-cols-2 @md:grid-cols-4 gap-2">
++                    {(['editorial', 'dark', 'cyber', 'luxe'] as ProfileTheme[]).map((themeId) => {
++                      const cfg = PROFILE_THEMES[themeId];
++                      const currentThemeKey = profile.theme || 'editorial';
++                      const isSel =
++                        currentThemeKey === themeId ||
++                        (themeId === 'editorial' && currentThemeKey === 'default');
++                      return (
++                        <button
++                          key={themeId}
++                          type="button"
++                          onClick={() => onUpdateField?.('theme', themeId)}
++                          className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold text-left truncate transition-all cursor-pointer ${isSel
++                            ? `${theme.btnPrimary}`
++                            : `${theme.cardBg} ${theme.cardBorder} ${theme.textSecondary}`
++                            }`}
++                        >
++                          {cfg?.name || themeId}
++                        </button>
++                      );
++                    })}
++                  </div>
++                </div>
+ 
+-                  <SectionSaveBar
+-                    onSave={handleSaveHero}
+-                    onCancel={handleCancelHero}
+-                    isSaving={saveStatus === 'saving' || isUploadingAvatar || isUploadingCover}
+-                    isSaved={saveStatus === 'saved'}
+-                    isDirty={isDirty}
+-                    errorMessage={errorMessage}
+-                    saveLabel={isUploadingAvatar || isUploadingCover ? "Uploading image..." : "Save Profile Info"}
+-                    cancelLabel="Cancel"
+-                    className="pt-1"
+-                  />
++                {/* Inline Profile Visibility & Connection Permissions */}
++                <ProfileVisibilityCard
++                  value={profile.profileVisibility === 'private' ? 'private' : 'public'}
++                  onChange={(val) => onUpdateField?.('profileVisibility', val)}
++                  theme={theme}
++                />
++                <AudiencePermissionsCard
++                  profile={profile}
++                  theme={theme}
++                  onUpdateField={(field, val) => onUpdateField?.(field, val)}
++                />
++
++                {/* Profile Introduction Media inside Edit Form */}
++                <ProfileIntroductionMediaSection
++                  profile={profile}
++                  isEditing={isEditing}
++                  canEdit={canEdit}
++                  theme={theme}
++                  onUpdateField={onUpdateField}
++                  onSavePartial={onSavePartial}
++                  onOpenEdit={onOpenEdit}
++                />
++
++                <SectionSaveBar
++                  onSave={handleSaveHero}
++                  onCancel={handleCancelHero}
++                  isSaving={saveStatus === 'saving' || isUploadingAvatar || isUploadingCover}
++                  isSaved={saveStatus === 'saved'}
++                  isDirty={isDirty}
++                  errorMessage={errorMessage}
++                  saveLabel={isUploadingAvatar || isUploadingCover ? "Uploading image..." : "Save Profile Info"}
++                  cancelLabel="Cancel"
++                  className="pt-1"
++                />
++              </div>
++            ) : (
++              <>
++                <div
++                  onClick={() => canEdit && onOpenEdit?.()}
++                  className={`space-y-0.5 ${canEdit ? 'cursor-pointer group/name hover:opacity-85 transition-opacity' : ''}`}
++                  title={canEdit ? 'Click to edit name' : undefined}
++                >
++                  <div className="flex items-center gap-2 flex-wrap min-w-0">
++                    <h1 className={`avtive-serif-name ${isMobilePreview ? 'text-2xl' : 'text-2xl @md:text-3xl @2xl:text-4xl'} font-bold tracking-tight ${theme.textPrimary} flex items-center gap-2 break-words min-w-0 max-w-full`}>
++                      <span>{profile.name}</span>
++                    </h1>
++                    {profile.pronouns && (canEdit || profile.sharingSettings?.pronouns === true) && (
++                      <span className={`text-xs font-normal ${theme.textMuted} opacity-80`}>
++                        ({profile.pronouns})
++                      </span>
++                    )}
++                    {profile.statusBadge && (
++                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${theme.badgeBg} ${theme.badgeText}`}>
++                        {profile.statusBadge}
++                      </span>
++                    )}
++                  </div>
++                  {(profile.username || profile.slug) && (
++                    <p className={`text-xs font-mono ${theme.textMuted} font-medium break-all`}>
++                      @{profile.username || profile.slug}
++                    </p>
++                  )}
+                 </div>
+-              ) : (
+-                <>
+-                  <div
+-                    onClick={() => canEdit && onOpenEdit?.()}
+-                    className={`space-y-0.5 ${canEdit ? 'cursor-pointer group/name hover:opacity-85 transition-opacity' : ''}`}
+-                    title={canEdit ? 'Click to edit name' : undefined}
+-                  >
+-                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+-                      <h1 className={`${isMobilePreview ? 'text-2xl' : 'text-2xl @md:text-3xl @2xl:text-4xl'} font-bold tracking-tight ${theme.textPrimary} flex items-center gap-2 break-words min-w-0 max-w-full`}>
+-                        <span>{profile.name}</span>
+-                      </h1>
+-                      {profile.pronouns && (canEdit || profile.sharingSettings?.pronouns === true) && (
+-                        <span className={`text-xs font-normal ${theme.textMuted} opacity-80`}>
+-                          ({profile.pronouns})
+-                        </span>
+-                      )}
+-                      {profile.statusBadge && (
+-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${theme.badgeBg} ${theme.badgeText}`}>
+-                          {profile.statusBadge}
++
++                {/* Open to Work Badge */}
++                {profile.openToWork?.enabled && (
++                  <div className="pt-1">
++                    <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border ${theme.cardBorder} ${theme.subCardBg} ${theme.textPrimary} text-xs font-medium`}>
++                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
++                      <span>Open to work</span>
++                      {Array.isArray(profile.openToWork.roles) && profile.openToWork.roles.length > 0 && (
++                        <span className={`text-[11px] font-normal ${theme.textSecondary}`}>
++                          • {profile.openToWork.roles.join(', ')}
+                         </span>
+                       )}
+                     </div>
+-                    {(profile.username || profile.slug) && (
+-                      <p className={`text-xs font-mono ${theme.textMuted} font-medium break-all`}>
+-                        @{profile.username || profile.slug}
+-                      </p>
+-                    )}
+                   </div>
++                )}
+ 
+-                  {/* Open to Work Badge */}
+-                  {profile.openToWork?.enabled && (
+-                    <div className="pt-1">
+-                      <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border ${theme.cardBorder} ${theme.subCardBg} ${theme.textPrimary} text-xs font-medium`}>
+-                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
+-                        <span>Open to work</span>
+-                        {Array.isArray(profile.openToWork.roles) && profile.openToWork.roles.length > 0 && (
+-                          <span className={`text-[11px] font-normal ${theme.textSecondary}`}>
+-                            • {profile.openToWork.roles.join(', ')}
+-                          </span>
+-                        )}
+-                      </div>
+-                    </div>
+-                  )}
++                {/* Headline (distinct from title & bio) */}
++                {profile.headline && (
++                  <p
++                    onClick={() => canEdit && onOpenEdit?.()}
++                    className={`${isMobilePreview ? 'text-sm' : 'text-sm @md:text-base'} font-semibold ${theme.textPrimary} break-words ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
++                    title={canEdit ? 'Click to edit headline' : undefined}
++                  >
++                    {profile.headline}
++                  </p>
++                )}
++
++                {(sharing as any).title !== false && (
++                  <p
++                    onClick={() => canEdit && onOpenEdit?.()}
++                    className={`${isMobilePreview ? 'text-sm' : 'text-sm @md:text-base'} font-medium ${theme.textSecondary} break-words ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
++                    title={canEdit ? 'Click to edit title' : undefined}
++                  >
++                    {[
++                      getTitle(profile) || profile.profileName || (isCompany ? 'Organization' : 'Professional'),
++                      !isCompany && profile.department,
++                      profile.industry
++                    ].filter(Boolean).join(' • ')}
++                  </p>
++                )}
+ 
+-                  {/* Headline (distinct from title & bio) */}
+-                  {profile.headline && (
+-                    <p
+-                      onClick={() => canEdit && onOpenEdit?.()}
+-                      className={`${isMobilePreview ? 'text-sm' : 'text-sm @md:text-base'} font-semibold ${theme.textPrimary} break-words ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
+-                      title={canEdit ? 'Click to edit headline' : undefined}
++                {/* Custom CTA Button */}
++                {profile.customCta?.active !== false && profile.customCta?.url && profile.customCta?.label && (
++                  <div className="pt-1">
++                    <a
++                      href={profile.customCta.url.startsWith('http') ? profile.customCta.url : `https://${profile.customCta.url}`}
++                      target="_blank"
++                      rel="noopener noreferrer"
++                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-xs hover:opacity-90 transition-all ${theme.btnPrimary}`}
+                     >
+-                      {profile.headline}
+-                    </p>
+-                  )}
++                      <span>{profile.customCta.label}</span>
++                    </a>
++                  </div>
++                )}
+ 
+-                  {(sharing as any).title !== false && (
+-                    <p
+-                      onClick={() => canEdit && onOpenEdit?.()}
+-                      className={`${isMobilePreview ? 'text-sm' : 'text-sm @md:text-base'} font-medium ${theme.textSecondary} break-words ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
+-                      title={canEdit ? 'Click to edit title' : undefined}
++                {/* Corporate Metadata Strip */}
++                {isCompany && (
++                  <div className="flex items-center gap-2 pt-1 flex-wrap text-xs">
++                    {profile.companyInfo?.industry && (
++                      <span
++                        onClick={() => canEdit && onOpenEdit?.()}
++                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 font-medium ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
++                        title={canEdit ? 'Click to edit company details' : undefined}
++                      >
++                        {profile.companyInfo.industry}
++                      </span>
++                    )}
++                    {profile.companyInfo?.employeeCount && (
++                      <span
++                        onClick={() => canEdit && onOpenEdit?.()}
++                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 font-medium ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
++                        title={canEdit ? 'Click to edit company details' : undefined}
++                      >
++                        {profile.companyInfo.employeeCount}
++                      </span>
++                    )}
++                    <button
++                      type="button"
++                      onClick={(e) => {
++                        e.stopPropagation();
++                        onSelectSection ? onSelectSection('teamMembers') : null;
++                      }}
++                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 font-bold border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
++                      title="View organization team"
+                     >
+-                      {[
+-                        getTitle(profile) || profile.profileName || (isCompany ? 'Organization' : 'Professional'),
+-                        !isCompany && profile.department,
+-                        profile.industry
+-                      ].filter(Boolean).join(' • ')}
++                      <Users className="w-3.5 h-3.5 text-zinc-800 dark:text-zinc-200" />
++                      <span>{activeMemberCount} {activeMemberCount === 1 ? 'Team Member' : 'Team Members'}</span>
++                    </button>
++                  </div>
++                )}
++
++                {/* Tagline */}
++                {profile.tagline && (
++                  <p
++                    onClick={() => canEdit && onOpenEdit?.()}
++                    className={`${isMobilePreview ? 'text-xs' : 'text-xs @md:text-sm'} font-medium ${theme.textSecondary} italic pt-0.5 break-words ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
++                    title={canEdit ? 'Click to edit tagline' : undefined}
++                  >
++                    &ldquo;{profile.tagline}&rdquo;
++                  </p>
++                )}
++
++                {/* Location & Country */}
++                {(profile.location || profile.country) && (
++                  <p
++                    onClick={() => canEdit && onOpenEdit?.()}
++                    className={`${isMobilePreview ? 'text-xs' : 'text-xs @md:text-sm'} ${theme.textMuted} break-words ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
++                    title={canEdit ? 'Click to edit location' : undefined}
++                  >
++                    {[profile.location, profile.country].filter(Boolean).join(', ')}
++                  </p>
++                )}
++
++                {/* Short Bio */}
++                {sharing.bio !== false && getShortBio(profile) && (
++                  <div
++                    onClick={() => canEdit && onOpenEdit?.()}
++                    className={`${canEdit ? 'cursor-pointer group/bio rounded-2xl p-2 -ml-2 hover:bg-zinc-100/70 dark:hover:bg-white/[0.04] transition-all' : ''
++                      }`}
++                  >
++                    <p className={`${isMobilePreview ? 'text-xs' : 'text-xs @md:text-sm @lg:text-base'} ${theme.textSecondary} leading-relaxed max-w-2xl break-words`}>
++                      {getShortBio(profile)}
+                     </p>
+-                  )}
++                  </div>
++                )}
++
++                {/* Profile Introduction Media (Voice, Video, or External Link) */}
++                <ProfileIntroductionMediaSection
++                  profile={profile}
++                  isEditing={isEditing}
++                  canEdit={canEdit}
++                  theme={theme}
++                  onUpdateField={onUpdateField}
++                  onSavePartial={onSavePartial}
++                  onOpenEdit={onOpenEdit}
++                />
+ 
+-                  {/* Custom CTA Button */}
+-                  {profile.customCta?.active !== false && profile.customCta?.url && profile.customCta?.label && (
+-                    <div className="pt-1">
++                {/* Direct Social Icon Bar above primary actions so Section Nav sits directly under Action Buttons */}
++                {!isEditing && sharing.socialLinks !== false && (
++                  <div
++                    onClick={(e) => {
++                      if (canEdit && onSelectSection && (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('edit-socials-trigger'))) {
++                        onSelectSection('socials');
++                      }
++                    }}
++                    className={`flex items-center gap-2 pt-1.5 text-zinc-700 dark:text-zinc-300 flex-wrap relative ${canEdit ? 'group/socials rounded-xl py-1 transition-all' : ''}`}
++                    title={canEdit ? 'Click to edit Socials & Links' : undefined}
++                  >
++                    {profile.whatsapp && sharing.phone !== false && !socials.some((s) => s.platform === 'whatsapp') && (
+                       <a
+-                        href={profile.customCta.url.startsWith('http') ? profile.customCta.url : `https://${profile.customCta.url}`}
++                        href={`https://wa.me/${profile.whatsapp.replace(/[^0-9]/g, '')}`}
+                         target="_blank"
+                         rel="noopener noreferrer"
+-                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-xs hover:opacity-90 transition-all ${theme.btnPrimary}`}
++                        className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center transition-colors"
++                        title="WhatsApp"
++                        aria-label="WhatsApp"
+                       >
+-                        <span>{profile.customCta.label}</span>
++                        <WhatsAppIcon className="w-4 h-4 text-zinc-800 dark:text-zinc-200" />
+                       </a>
+-                    </div>
+-                  )}
++                    )}
+ 
+-                  {/* Corporate Metadata Strip */}
+-                  {isCompany && (
+-                    <div className="flex items-center gap-2 pt-1 flex-wrap text-xs">
+-                      {profile.companyInfo?.industry && (
+-                        <span
+-                          onClick={() => canEdit && onOpenEdit?.()}
+-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 font-medium ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
+-                          title={canEdit ? 'Click to edit company details' : undefined}
+-                        >
+-                          {profile.companyInfo.industry}
+-                        </span>
+-                      )}
+-                      {profile.companyInfo?.employeeCount && (
+-                        <span
+-                          onClick={() => canEdit && onOpenEdit?.()}
+-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 font-medium ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
+-                          title={canEdit ? 'Click to edit company details' : undefined}
+-                        >
+-                          {profile.companyInfo.employeeCount}
+-                        </span>
+-                      )}
+-                      <button
+-                        type="button"
+-                        onClick={(e) => {
+-                          e.stopPropagation();
+-                          onSelectSection ? onSelectSection('teamMembers') : null;
+-                        }}
+-                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 font-bold border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+-                        title="View organization team"
++                    {profile.email && sharing.email !== false && !socials.some((s) => s.platform === 'email') && (
++                      <a
++                        href={`mailto:${profile.email}`}
++                        target="_blank"
++                        rel="noopener noreferrer"
++                        className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center transition-colors"
++                        title="Email"
++                        aria-label="Email"
+                       >
+-                        <Users className="w-3.5 h-3.5 text-zinc-800 dark:text-zinc-200" />
+-                        <span>{activeMemberCount} {activeMemberCount === 1 ? 'Team Member' : 'Team Members'}</span>
+-                      </button>
+-                    </div>
+-                  )}
+-
+-                  {/* Tagline */}
+-                  {profile.tagline && (
+-                    <p
+-                      onClick={() => canEdit && onOpenEdit?.()}
+-                      className={`${isMobilePreview ? 'text-xs' : 'text-xs @md:text-sm'} font-medium ${theme.textSecondary} italic pt-0.5 break-words ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
+-                      title={canEdit ? 'Click to edit tagline' : undefined}
+-                    >
+-                      &ldquo;{profile.tagline}&rdquo;
+-                    </p>
+-                  )}
+-
+-                  {/* Location & Country */}
+-                  {(profile.location || profile.country) && (
+-                    <p
+-                      onClick={() => canEdit && onOpenEdit?.()}
+-                      className={`${isMobilePreview ? 'text-xs' : 'text-xs @md:text-sm'} ${theme.textMuted} break-words ${canEdit ? 'cursor-pointer hover:opacity-85 transition-opacity' : ''}`}
+-                      title={canEdit ? 'Click to edit location' : undefined}
+-                    >
+-                      {[profile.location, profile.country].filter(Boolean).join(', ')}
+-                    </p>
+-                  )}
+-
+-                  {/* Short Bio */}
+-                  {sharing.bio !== false && getShortBio(profile) && (
+-                    <div
+-                      onClick={() => canEdit && onOpenEdit?.()}
+-                      className={`${canEdit ? 'cursor-pointer group/bio rounded-2xl p-2 -ml-2 hover:bg-zinc-100/70 dark:hover:bg-white/[0.04] transition-all' : ''
+-                        }`}
+-                    >
+-                      <p className={`${isMobilePreview ? 'text-xs' : 'text-xs @md:text-sm @lg:text-base'} ${theme.textSecondary} leading-relaxed max-w-2xl break-words`}>
+-                        {getShortBio(profile)}
+-                      </p>
+-                    </div>
+-                  )}
+-
+-                  {/* Profile Introduction Media (Voice, Video, or External Link) */}
+-                  <ProfileIntroductionMediaSection
+-                    profile={profile}
+-                    isEditing={isEditing}
+-                    canEdit={canEdit}
+-                    theme={theme}
+-                    onUpdateField={onUpdateField}
+-                    onSavePartial={onSavePartial}
+-                    onOpenEdit={onOpenEdit}
+-                  />
++                        <Mail className="w-4 h-4 text-zinc-800 dark:text-zinc-200" />
++                      </a>
++                    )}
+ 
+-                  {/* Direct Social Icon Bar above primary actions so Section Nav sits directly under Action Buttons */}
+-                  {!isEditing && sharing.socialLinks !== false && (
+-                    <div
+-                      onClick={(e) => {
+-                        if (canEdit && onSelectSection && (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('edit-socials-trigger'))) {
+-                          onSelectSection('socials');
+-                        }
+-                      }}
+-                      className={`flex items-center gap-2 pt-1.5 text-zinc-700 dark:text-zinc-300 flex-wrap relative ${canEdit ? 'group/socials rounded-xl py-1 transition-all' : ''}`}
+-                      title={canEdit ? 'Click to edit Socials & Links' : undefined}
+-                    >
+-                      {profile.whatsapp && sharing.phone !== false && !socials.some((s) => s.platform === 'whatsapp') && (
+-                        <a
+-                          href={`https://wa.me/${profile.whatsapp.replace(/[^0-9]/g, '')}`}
+-                          target="_blank"
+-                          rel="noopener noreferrer"
+-                          className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center transition-colors"
+-                          title="WhatsApp"
+-                          aria-label="WhatsApp"
+-                        >
+-                          <WhatsAppIcon className="w-4 h-4 text-zinc-800 dark:text-zinc-200" />
+-                        </a>
+-                      )}
++                    {socials.map((s, idx) => {
++                      if (!canEdit && s.visible === false) return null;
++                      const url = s.url?.trim() || '';
++                      if (!url) return null;
++                      const formattedUrl = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('mailto:') || url.startsWith('tel:')
++                        ? url
++                        : `https://${url}`;
+ 
+-                      {profile.email && sharing.email !== false && !socials.some((s) => s.platform === 'email') && (
++                      return (
+                         <a
+-                          href={`mailto:${profile.email}`}
++                          key={`${s.platform}-${idx}-${url}`}
++                          href={formattedUrl}
+                           target="_blank"
+                           rel="noopener noreferrer"
+                           className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center transition-colors"
+-                          title="Email"
+-                          aria-label="Email"
++                          title={s.label || s.platform}
++                          aria-label={s.label || s.platform}
+                         >
+-                          <Mail className="w-4 h-4 text-zinc-800 dark:text-zinc-200" />
++                          {renderSocialIcon(s.platform)}
+                         </a>
+-                      )}
++                      );
++                    })}
+ 
+-                      {socials.map((s, idx) => {
+-                        const url = s.url?.trim() || '';
+-                        if (!url) return null;
+-                        const formattedUrl = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('mailto:') || url.startsWith('tel:')
+-                          ? url
+-                          : `https://${url}`;
+-
+-                        return (
+-                          <a
+-                            key={`${s.platform}-${idx}-${url}`}
+-                            href={formattedUrl}
+-                            target="_blank"
+-                            rel="noopener noreferrer"
+-                            className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center transition-colors"
+-                            title={s.label || s.platform}
+-                            aria-label={s.label || s.platform}
+-                          >
+-                            {renderSocialIcon(s.platform)}
+-                          </a>
+-                        );
+-                      })}
+-
+-                      {canEdit && (
+-                        <button
+-                          type="button"
+-                          onClick={(e) => {
+-                            e.stopPropagation();
+-                            onSelectSection?.('socials');
+-                          }}
+-                          className="edit-socials-trigger opacity-0 group-hover/socials:opacity-100 transition-opacity px-2.5 py-1 rounded-lg text-[10px] font-mono font-semibold bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 flex items-center gap-1 cursor-pointer"
+-                        >
+-                          <Pencil className="w-2.5 h-2.5" />
+-                          <span>Edit Links</span>
+-                        </button>
+-                      )}
+-                    </div>
+-                  )}
+-                </>
+-              )}
+-            </div>
+-          )
+-        }
++                    {canEdit && (
++                      <button
++                        type="button"
++                        onClick={(e) => {
++                          e.stopPropagation();
++                          onSelectSection?.('socials');
++                        }}
++                        className="edit-socials-trigger opacity-0 group-hover/socials:opacity-100 transition-opacity px-2.5 py-1 rounded-lg text-[10px] font-mono font-semibold bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 flex items-center gap-1 cursor-pointer"
++                      >
++                        <Pencil className="w-2.5 h-2.5" />
++                        <span>Edit Links</span>
++                      </button>
++                    )}
++                  </div>
++                )}
++              </>
++            )}
++          </div>
++        )}
+ 
+         {/* Action Buttons Below Avatar */}
+-        <div className={`flex items-center gap-2 pt-2 max-w-md w-full min-w-0 flex-wrap ${isMobilePreview ? '' : '@md:flex-nowrap'}`}>
++        <div className="flex items-center gap-2 pt-2 max-w-xl w-full min-w-0 flex-wrap">
+           {canEdit ? (
+             isEditing ? null : isCompany ? (
+               /* Company Owner / Editor Actions */
+@@ -1321,11 +1227,11 @@ export function HeroSection({
+                     e.stopPropagation();
+                     onOpenEdit?.();
+                   }}
+-                  className={`flex-1 min-w-0 min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs gap-1.5' : 'px-3 @md:px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnPrimary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none`}
++                  className={`flex-1 min-w-[120px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs gap-1.5' : 'px-3.5 @md:px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnPrimary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
+                   title="Edit Company Details"
+                 >
+                   <Pencil className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                  <span className="truncate">Edit Company</span>
++                  <span className="whitespace-nowrap">Edit Company</span>
+                 </button>
+ 
+                 <button
+@@ -1335,11 +1241,11 @@ export function HeroSection({
+                     if (onSelectSection) onSelectSection('teamMembers');
+                     else onOpenEdit?.();
+                   }}
+-                  className={`flex-1 min-w-0 min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs gap-1.5' : 'px-3 @md:px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none`}
++                  className={`flex-1 min-w-[120px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs gap-1.5' : 'px-3.5 @md:px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
+                   title="Manage Team Members"
+                 >
+                   <Users className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                  <span className="truncate">Manage Team</span>
++                  <span className="whitespace-nowrap">Manage Team</span>
+                 </button>
+ 
+                 <button
+@@ -1348,12 +1254,12 @@ export function HeroSection({
+                     e.stopPropagation();
+                     onOpenShare?.();
+                   }}
+-                  className={`min-h-[44px] min-w-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs' : 'px-3 @md:px-3.5 text-xs @md:text-sm'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 shrink-0 select-none`}
++                  className={`min-h-[44px] min-w-[84px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs' : 'px-3.5 @md:px-4 text-xs @md:text-sm'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap select-none`}
+                   title="Share Company Profile"
+                   aria-label="Share"
+                 >
+                   <Share2 className="w-4 h-4 shrink-0" />
+-                  <span>Share</span>
++                  <span className="whitespace-nowrap">Share</span>
+                 </button>
+ 
+                 {onOpenQRModal && (
+@@ -1380,11 +1286,11 @@ export function HeroSection({
+                     e.stopPropagation();
+                     onOpenEdit?.();
+                   }}
+-                  className={`flex-1 min-w-0 min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-3.5 @md:px-5 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-full ${theme.btnPrimary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none`}
++                  className={`flex-1 min-w-[92px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-4 @md:px-5 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-full ${theme.btnPrimary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
+                   title="Edit Profile"
+                 >
+                   <Pencil className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                  <span className="truncate">Edit Profile</span>
++                  <span className="whitespace-nowrap">Edit</span>
+                 </button>
+ 
+                 <button
+@@ -1393,10 +1299,11 @@ export function HeroSection({
+                     e.stopPropagation();
+                     onOpenShare?.();
+                   }}
+-                  className={`flex-1 min-w-0 min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-3.5 @md:px-5 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-full ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none`}
++                  className={`flex-1 min-w-[92px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-4 @md:px-5 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-full ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
++                  title="Share Profile"
+                 >
+                   <Share2 className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                  <span className="truncate">Share Profile</span>
++                  <span className="whitespace-nowrap">Share</span>
+                 </button>
+ 
+                 {onOpenQRModal && (
+@@ -1437,17 +1344,17 @@ export function HeroSection({
+                       e.stopPropagation();
+                       onOpenConnect?.();
+                     }}
+-                    className={`flex-1 min-w-[104px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs gap-1.5' : 'px-3 @md:px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnPrimary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none`}
++                    className={`flex-1 min-w-[112px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnPrimary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
+                   >
+                     {isConnected ? (
+                       <>
+                         <Check className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0 text-emerald-500`} />
+-                        <span className="truncate">Connected</span>
++                        <span className="whitespace-nowrap">Connected</span>
+                       </>
+                     ) : (
+                       <>
+                         <Building2 className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                        <span className="truncate">Connect</span>
++                        <span className="whitespace-nowrap">Connect</span>
+                       </>
+                     )}
+                   </button>
+@@ -1459,10 +1366,10 @@ export function HeroSection({
+                         e.stopPropagation();
+                         onSaveContact?.();
+                       }}
+-                      className={`flex-1 min-w-[116px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs gap-1.5' : 'px-3 @md:px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none`}
++                      className={`flex-1 min-w-[126px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
+                     >
+                       <Contact className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                      <span className="truncate">Save Contact</span>
++                      <span className="whitespace-nowrap">Save Contact</span>
+                     </button>
+                   )}
+ 
+@@ -1472,10 +1379,10 @@ export function HeroSection({
+                       e.stopPropagation();
+                       if (onSelectSection) onSelectSection('teamMembers');
+                     }}
+-                    className={`min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs gap-1.5' : 'px-3 @md:px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none shrink-0`}
++                    className={`min-h-[44px] min-w-[96px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none shrink-0`}
+                   >
+                     <Users className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                    <span className="truncate">Team ({activeMemberCount})</span>
++                    <span className="whitespace-nowrap">Team ({activeMemberCount})</span>
+                   </button>
+ 
+                   <button
+@@ -1484,12 +1391,12 @@ export function HeroSection({
+                       e.stopPropagation();
+                       onOpenShare?.();
+                     }}
+-                    className={`min-h-[44px] min-w-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs' : 'px-3 @md:px-3.5 text-xs @md:text-sm'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 shrink-0 select-none`}
++                    className={`flex-1 min-w-[120px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
+                     title="Share Details"
+                     aria-label="Share Details"
+                   >
+                     <Share2 className="w-4 h-4 shrink-0" />
+-                    <span>Share Details</span>
++                    <span className="whitespace-nowrap">Share Details</span>
+                   </button>
+ 
+                   {onOpenQRModal && (
+@@ -1516,17 +1423,17 @@ export function HeroSection({
+                       e.stopPropagation();
+                       onOpenConnect?.();
+                     }}
+-                    className={`flex-1 min-w-[104px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-3.5 @md:px-5 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnPrimary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none`}
++                    className={`flex-1 min-w-[112px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnPrimary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
+                   >
+                     {isConnected ? (
+                       <>
+                         <Check className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0 text-emerald-500`} />
+-                        <span className="truncate">Connected</span>
++                        <span className="whitespace-nowrap">Connected</span>
+                       </>
+                     ) : (
+                       <>
+                         <UserPlus className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                        <span className="truncate">Connect</span>
++                        <span className="whitespace-nowrap">Connect</span>
+                       </>
+                     )}
+                   </button>
+@@ -1538,10 +1445,10 @@ export function HeroSection({
+                         e.stopPropagation();
+                         onSaveContact?.();
+                       }}
+-                      className={`flex-1 min-w-[116px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs gap-1.5' : 'px-3.5 @md:px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none`}
++                      className={`flex-1 min-w-[126px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
+                     >
+                       <Contact className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                      <span className="truncate">Save Contact</span>
++                      <span className="whitespace-nowrap">Save Contact</span>
+                     </button>
+                   )}
+ 
+@@ -1551,12 +1458,12 @@ export function HeroSection({
+                       e.stopPropagation();
+                       onOpenShare?.();
+                     }}
+-                    className={`flex-1 min-w-[110px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3 text-xs gap-1.5' : 'px-3.5 @md:px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center select-none`}
++                    className={`flex-1 min-w-[120px] min-h-[44px] py-2.5 ${isMobilePreview ? 'px-3.5 text-xs gap-1.5' : 'px-4 text-xs @md:text-sm gap-1.5 @md:gap-2'} rounded-xl ${theme.btnSecondary} font-bold shadow-xs hover:opacity-90 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center whitespace-nowrap select-none`}
+                     title="Share Details"
+                     aria-label="Share Details"
+                   >
+                     <Share2 className={`${isMobilePreview ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5 @md:w-4 @md:h-4'} shrink-0`} />
+-                    <span className="truncate">Share Details</span>
++                    <span className="whitespace-nowrap">Share Details</span>
+                   </button>
+ 
+                   {onOpenQRModal && (
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/InterestsSection.tsx b/Avtive-Profiles-main/src/components/profile-sections/InterestsSection.tsx
+index c1cdd89..9909184 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/InterestsSection.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/InterestsSection.tsx
+@@ -63,7 +63,7 @@ export function InterestsSection({
+               <Compass className="w-4 h-4" />
+             </div>
+             <div className="min-w-0">
+-              <h3 className={`text-xs @md:text-sm font-semibold truncate ${theme.textPrimary}`}>
++              <h3 className={`text-xs @md:text-sm font-semibold break-words leading-snug ${theme.textPrimary}`}>
+                 {item.name}
+               </h3>
+               {item.type && (
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/LanguagesSection.tsx b/Avtive-Profiles-main/src/components/profile-sections/LanguagesSection.tsx
+index 4836732..2bd5709 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/LanguagesSection.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/LanguagesSection.tsx
+@@ -249,7 +249,7 @@ export function LanguagesSection({
+                         <Languages className="w-3.5 h-3.5" />
+                       </div>
+                       <div className="min-w-0">
+-                        <h4 className={`text-xs font-bold ${theme.textPrimary} truncate`}>
++                        <h4 className={`text-xs font-bold ${theme.textPrimary} break-words leading-snug`}>
+                           {lang.language}
+                         </h4>
+                         <p className={`text-[10px] ${theme.textSecondary}`}>
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/PortfolioSection.tsx b/Avtive-Profiles-main/src/components/profile-sections/PortfolioSection.tsx
+index cbfaf11..09cdb3f 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/PortfolioSection.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/PortfolioSection.tsx
+@@ -344,16 +344,16 @@ export function PortfolioSection({
+                         </div>
+                       </div>
+ 
+-                      <h3 className={`text-base font-bold ${theme.textPrimary} group-hover:${theme.accentText} transition-colors`}>
++                      <h3 className={`text-base font-bold break-words ${theme.textPrimary} group-hover:${theme.accentText} transition-colors`}>
+                         {project.title}
+                       </h3>
+                       {project.description && (
+-                        <p className={`text-xs ${theme.textSecondary} leading-relaxed mt-1`}>
++                        <p className={`text-xs ${theme.textSecondary} leading-relaxed whitespace-pre-line break-words mt-1`}>
+                           {project.description}
+                         </p>
+                       )}
+                       {project.contributors && (
+-                        <p className={`text-[11px] ${theme.textMuted} mt-1`}>
++                        <p className={`text-[11px] ${theme.textMuted} break-words mt-1`}>
+                           Contributors: {project.contributors}
+                         </p>
+                       )}
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/ProfileIntroductionMedia.tsx b/Avtive-Profiles-main/src/components/profile-sections/ProfileIntroductionMedia.tsx
+index ec52fe3..cfeb0e9 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/ProfileIntroductionMedia.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/ProfileIntroductionMedia.tsx
+@@ -43,6 +43,45 @@ interface ProfileIntroductionMediaProps {
+   onOpenEdit?: () => void;
+ }
+ 
++const MAX_INTRO_VIDEO_SIZE_BYTES = 25 * 1024 * 1024;
++const DIRECT_CLOUDINARY_VIDEO_THRESHOLD_BYTES = 4 * 1024 * 1024;
++const ALLOWED_INTRO_VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov'];
++const ALLOWED_INTRO_VIDEO_MIMES = [
++  'video/mp4',
++  'video/webm',
++  'video/quicktime',
++  'video/mov',
++  'video/x-quicktime',
++  'video/x-m4v'
++];
++
++export function validateVideoIntroFile(file: {
++  name?: string;
++  type?: string;
++  size: number;
++}): { valid: boolean; error?: string } {
++  if (!Number.isFinite(file.size) || file.size <= 0) {
++    return { valid: false, error: 'Selected video file is empty.' };
++  }
++  if (file.size > MAX_INTRO_VIDEO_SIZE_BYTES) {
++    return { valid: false, error: 'Video size exceeds 25MB limit. Please choose a shorter clip.' };
++  }
++  const cleanMime = (file.type || '').split(';')[0].trim().toLowerCase();
++  const cleanName = (file.name || '').toLowerCase();
++  const hasAllowedExt = ALLOWED_INTRO_VIDEO_EXTENSIONS.some((ext) => cleanName.endsWith(ext));
++  const hasAllowedMime = ALLOWED_INTRO_VIDEO_MIMES.includes(cleanMime);
++  const isGenericBinaryMime = !cleanMime || cleanMime === 'application/octet-stream';
++
++  if (hasAllowedMime || (isGenericBinaryMime && hasAllowedExt) || (hasAllowedExt && cleanMime.startsWith('video/'))) {
++    return { valid: true };
++  }
++
++  return {
++    valid: false,
++    error: 'Unsupported video format. Please upload MP4, WebM, or MOV.'
++  };
++}
++
+ // ── Provider URL Parsers & Embed Generators ──────────────────────────────────
+ export function parseExternalVideoUrl(rawUrl: string): {
+   provider: ExternalMediaProvider;
+@@ -52,8 +91,8 @@ export function parseExternalVideoUrl(rawUrl: string): {
+ } {
+   const url = rawUrl.trim();
+ 
+-  // YouTube: youtube.com/watch?v=ID, youtu.be/ID, youtube.com/shorts/ID, youtube.com/embed/ID
+-  const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
++  // YouTube: youtube.com/watch?v=ID, youtu.be/ID, youtube.com/shorts/ID, youtube.com/live/ID, youtube.com/embed/ID
++  const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
+   if (ytMatch && ytMatch[1]) {
+     const id = ytMatch[1];
+     return {
+@@ -76,8 +115,8 @@ export function parseExternalVideoUrl(rawUrl: string): {
+     };
+   }
+ 
+-  // Instagram: instagram.com/reel/ID or instagram.com/p/ID
+-  const igMatch = url.match(/instagram\.com\/(?:reel|p)\/([a-zA-Z0-9_-]+)/i);
++  // Instagram: instagram.com/reel/ID, instagram.com/reels/ID, or instagram.com/p/ID
++  const igMatch = url.match(/instagram\.com\/(?:reels?|p)\/([a-zA-Z0-9_-]+)/i);
+   if (igMatch && igMatch[1]) {
+     const id = igMatch[1];
+     return {
+@@ -160,8 +199,13 @@ export function ProfileIntroductionMediaSection({
+   const [audioDuration, setAudioDuration] = useState(0);
+   const audioElementRef = useRef<HTMLAudioElement | null>(null);
+ 
+-  // Lazy playback state for external video embed
++  // Lazy playback & error state for external/direct video
+   const [isPlayingExternal, setIsPlayingExternal] = useState(false);
++  const [videoPlaybackError, setVideoPlaybackError] = useState<string | null>(null);
++
++  useEffect(() => {
++    setVideoPlaybackError(null);
++  }, [media?.url]);
+ 
+   // Cleanup object URLs on unmount
+   useEffect(() => {
+@@ -258,10 +302,12 @@ export function ProfileIntroductionMediaSection({
+   // Video file selection
+   const handleVideoFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+     const file = e.target.files?.[0];
++    e.target.value = '';
+     if (!file) return;
+ 
+-    if (file.size > 25 * 1024 * 1024) {
+-      setErrorMessage('Video size exceeds 25MB limit. Please choose a shorter clip.');
++    const validation = validateVideoIntroFile(file);
++    if (!validation.valid) {
++      setErrorMessage(validation.error || 'Invalid video file.');
+       return;
+     }
+ 
+@@ -294,6 +340,9 @@ export function ProfileIntroductionMediaSection({
+       formData.append('bucket', 'media');
+       formData.append('target', 'profiles');
+       formData.append('field', 'introductionMedia');
++      if (profile.id) {
++        formData.append('profileId', profile.id);
++      }
+ 
+       const res = await fetch('/api/upload', {
+         method: 'POST',
+@@ -317,6 +366,9 @@ export function ProfileIntroductionMediaSection({
+         type: 'voice',
+         url: permanentUrl,
+         publicId,
++        provider: 'upload',
++        embedUrl: '',
++        thumbnailUrl: '',
+         duration: recordingSeconds || 15,
+         title: 'Voice Introduction',
+         createdAt: new Date().toISOString()
+@@ -340,37 +392,107 @@ export function ProfileIntroductionMediaSection({
+   // Save Video Introduction
+   const handleSaveVideoIntro = async () => {
+     if (!videoFile) return;
++
++    const validation = validateVideoIntroFile(videoFile);
++    if (!validation.valid) {
++      setErrorMessage(validation.error || 'Invalid video file.');
++      return;
++    }
++
+     setIsSubmitting(true);
+     setErrorMessage(null);
+ 
+     try {
+-      const formData = new FormData();
+-      formData.append('file', videoFile);
+-      formData.append('target', 'profiles');
+-      formData.append('field', 'introductionMedia');
++      let permanentUrl = '';
++      let publicId: string | undefined;
++
++      if (videoFile.size > DIRECT_CLOUDINARY_VIDEO_THRESHOLD_BYTES) {
++        // Request authenticated Cloudinary signature for >4MB videos so uploads up to 25MB
++        // do not fail against serverless function request body limits.
++        const signRes = await fetch('/api/upload', {
++          method: 'POST',
++          headers: { 'Content-Type': 'application/json' },
++          body: JSON.stringify({
++            action: 'sign-video',
++            bucket: 'media',
++            field: 'introductionMedia',
++            profileId: profile.id || profile.slug,
++            filename: videoFile.name,
++            mimeType: videoFile.type,
++            size: videoFile.size
++          })
++        });
+ 
+-      const res = await fetch('/api/upload', {
+-        method: 'POST',
+-        body: formData
+-      });
++        const { data: signData } = await safeParseJsonResponse(signRes);
++        if (!signRes.ok || !signData?.uploadUrl || !signData?.params) {
++          throw new Error(
++            resolveApiErrorMessage(signRes, signData, `Upload preparation failed (${signRes.status}).`)
++          );
++        }
+ 
+-      const { data } = await safeParseJsonResponse(res);
+-      if (!res.ok) {
+-        throw new Error(
+-          resolveApiErrorMessage(res, data, `Upload failed with status ${res.status}`)
+-        );
++        const directFormData = new FormData();
++        directFormData.append('file', videoFile);
++        directFormData.append('api_key', String(signData.params.api_key));
++        directFormData.append('timestamp', String(signData.params.timestamp));
++        directFormData.append('signature', String(signData.params.signature));
++        directFormData.append('folder', String(signData.params.folder));
++        directFormData.append('public_id', String(signData.params.public_id));
++        directFormData.append('overwrite', String(signData.params.overwrite || 'true'));
++
++        const directRes = await fetch(String(signData.uploadUrl), {
++          method: 'POST',
++          body: directFormData
++        });
++        const { data: directData } = await safeParseJsonResponse(directRes);
++        if (!directRes.ok) {
++          const cloudErr =
++            (directData && typeof directData === 'object' && 'error' in directData && typeof (directData as any).error === 'object'
++              ? (directData as any).error?.message
++              : null) ||
++            resolveApiErrorMessage(directRes, directData, `Video upload failed with status ${directRes.status}`);
++          throw new Error(cloudErr);
++        }
++
++        permanentUrl = String(directData?.secure_url || directData?.url || '');
++        publicId = typeof directData?.public_id === 'string' ? directData.public_id : undefined;
++      } else {
++        const formData = new FormData();
++        formData.append('file', videoFile);
++        formData.append('bucket', 'media');
++        formData.append('target', 'profiles');
++        formData.append('field', 'introductionMedia');
++        if (profile.id || profile.slug) {
++          formData.append('profileId', profile.id || profile.slug);
++        }
++
++        const res = await fetch('/api/upload', {
++          method: 'POST',
++          body: formData
++        });
++
++        const { data } = await safeParseJsonResponse(res);
++        if (!res.ok) {
++          throw new Error(
++            resolveApiErrorMessage(res, data, `Upload failed with status ${res.status}`)
++          );
++        }
++
++        permanentUrl = String(data?.url || '');
++        publicId = typeof data?.publicId === 'string' ? data.publicId : undefined;
+       }
+ 
+-      if (!data?.url) {
++      if (!permanentUrl) {
+         throw new Error('Upload response did not include a media URL.');
+       }
+-      const permanentUrl = data.url;
+-      const publicId = data.publicId;
+ 
+       const mediaData: ProfileIntroductionMedia = {
+         type: 'video',
+         url: permanentUrl,
+         publicId,
++        provider: 'upload',
++        embedUrl: '',
++        thumbnailUrl: '',
++        duration: 0,
+         title: 'Video Introduction',
+         createdAt: new Date().toISOString()
+       };
+@@ -414,7 +536,9 @@ export function ProfileIntroductionMediaSection({
+         url: externalUrlInput.trim(),
+         provider: parsed.provider,
+         embedUrl: parsed.embedUrl,
+-        thumbnailUrl: parsed.thumbnailUrl || undefined,
++        thumbnailUrl: parsed.thumbnailUrl || '',
++        publicId: '',
++        duration: 0,
+         title: externalTitleInput.trim() || `${parsed.provider.charAt(0).toUpperCase() + parsed.provider.slice(1)} Introduction`,
+         createdAt: new Date().toISOString()
+       };
+@@ -609,14 +733,24 @@ export function ProfileIntroductionMediaSection({
+ 
+             {/* 2. Direct Video Playback */}
+             {media.type === 'video' && media.url && media.url.trim() && (
+-              <div className="relative rounded-xl overflow-hidden bg-black max-w-md mx-auto aspect-video shadow-md">
+-                <video
+-                  src={media.url}
+-                  controls
+-                  playsInline
+-                  preload="metadata"
+-                  className="w-full h-full object-contain"
+-                />
++              <div className="space-y-1.5">
++                <div className="relative rounded-xl overflow-hidden bg-black w-full max-w-md mx-auto aspect-video shadow-md">
++                  <video
++                    src={media.url}
++                    controls
++                    playsInline
++                    preload="metadata"
++                    onError={() =>
++                      setVideoPlaybackError('Video could not be played in this browser. Try re-uploading as MP4 or WebM.')
++                    }
++                    className="w-full h-full object-contain"
++                  />
++                </div>
++                {videoPlaybackError && (
++                  <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium text-center break-words">
++                    {videoPlaybackError}
++                  </p>
++                )}
+               </div>
+             )}
+ 
+@@ -693,7 +827,7 @@ export function ProfileIntroductionMediaSection({
+       {/* ─────────────────────────────────────────────────────────────────────── */}
+       {isEditorOpen && (
+         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+-          <div className="w-full max-w-lg bg-white dark:bg-[#111111] border border-zinc-200 dark:border-zinc-800 rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95">
++          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-white dark:bg-[#111111] border border-zinc-200 dark:border-zinc-800 rounded-3xl shadow-2xl animate-in fade-in zoom-in-95">
+             {/* Modal Header */}
+             <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+               <div>
+@@ -882,7 +1016,7 @@ export function ProfileIntroductionMediaSection({
+                   <input
+                     ref={videoInputRef}
+                     type="file"
+-                    accept="video/mp4,video/webm,video/quicktime"
++                    accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                     className="hidden"
+                     onChange={handleVideoFileSelect}
+                   />
+@@ -913,9 +1047,9 @@ export function ProfileIntroductionMediaSection({
+                           />
+                         </div>
+                       )}
+-                      <div className="flex items-center justify-between text-xs text-slate-500">
+-                        <span className="truncate max-w-[200px]">{videoFile.name}</span>
+-                        <span>{(videoFile.size / (1024 * 1024)).toFixed(1)} MB</span>
++                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
++                        <span className="break-all min-w-0">{videoFile.name}</span>
++                        <span className="shrink-0">{(videoFile.size / (1024 * 1024)).toFixed(1)} MB</span>
+                       </div>
+                       <div className="flex items-center justify-end gap-2 pt-2">
+                         <button
+@@ -924,6 +1058,7 @@ export function ProfileIntroductionMediaSection({
+                             setVideoFile(null);
+                             if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+                             setVideoPreviewUrl(null);
++                            setErrorMessage(null);
+                           }}
+                           className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 hover:bg-slate-100 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                         >
+@@ -994,7 +1129,7 @@ export function ProfileIntroductionMediaSection({
+                           <Check className="w-3.5 h-3.5" />
+                           <span className="capitalize">Valid {parsed.provider} video recognized!</span>
+                         </div>
+-                        <p className="text-[11px] text-slate-500 truncate">
++                        <p className="text-[11px] text-slate-500 break-all">
+                           Embed: {parsed.embedUrl}
+                         </p>
+                       </div>
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/SkillsServicesSection.tsx b/Avtive-Profiles-main/src/components/profile-sections/SkillsServicesSection.tsx
+index bbf3c20..3ae5d13 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/SkillsServicesSection.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/SkillsServicesSection.tsx
+@@ -271,7 +271,7 @@ export function SkillsSection({
+                 <span className="font-mono text-[10px] text-neutral-400 font-semibold w-4 shrink-0">
+                   #{idx + 1}
+                 </span>
+-                <span className="font-semibold text-slate-800 dark:text-zinc-200 truncate">
++                <span className="font-semibold text-slate-800 dark:text-zinc-200 break-words">
+                   {skill.name}
+                 </span>
+                 {skill.pinned && (
+@@ -616,8 +616,8 @@ export function ServicesSection({
+               </div>
+             ) : (
+               <>
+-                <div className="flex items-center justify-between gap-2">
+-                  <span className={`text-xs font-bold ${theme.textPrimary}`}>
++                <div className="flex items-start justify-between gap-2 flex-wrap">
++                  <span className={`text-xs font-bold break-words min-w-0 flex-1 ${theme.textPrimary}`}>
+                     {service.title}
+                   </span>
+                   <div className="flex items-center gap-1.5 shrink-0">
+@@ -636,7 +636,7 @@ export function ServicesSection({
+                   </div>
+                 </div>
+                 {service.description && (
+-                  <p className={`text-xs ${theme.textSecondary} leading-relaxed pt-0.5`}>
++                  <p className={`text-xs ${theme.textSecondary} leading-relaxed break-words whitespace-pre-line pt-0.5`}>
+                     {service.description}
+                   </p>
+                 )}
+diff --git a/Avtive-Profiles-main/src/components/profile-sections/SocialLinksSection.tsx b/Avtive-Profiles-main/src/components/profile-sections/SocialLinksSection.tsx
+index 8522690..1d06584 100644
+--- a/Avtive-Profiles-main/src/components/profile-sections/SocialLinksSection.tsx
++++ b/Avtive-Profiles-main/src/components/profile-sections/SocialLinksSection.tsx
+@@ -306,10 +306,10 @@ export function SocialLinksSection({
+                     {getPlatformIcon(item.platform)}
+                   </div>
+                   <div className="min-w-0 flex-1 text-left">
+-                    <p className={`text-xs font-bold ${theme.textPrimary}`}>
++                    <p className={`text-xs font-bold break-words ${theme.textPrimary}`}>
+                       {item.label || item.platform}
+                     </p>
+-                    <p className={`text-[11px] ${theme.textSecondary} truncate font-medium`}>
++                    <p className={`text-[11px] ${theme.textSecondary} break-all leading-snug font-medium`}>
+                       {handleText}
+                     </p>
+                   </div>
+diff --git a/Avtive-Profiles-main/src/components/sharing/RecipientPickerModal.tsx b/Avtive-Profiles-main/src/components/sharing/RecipientPickerModal.tsx
+index e25a0f4..15fc747 100644
+--- a/Avtive-Profiles-main/src/components/sharing/RecipientPickerModal.tsx
++++ b/Avtive-Profiles-main/src/components/sharing/RecipientPickerModal.tsx
+@@ -17,6 +17,20 @@ import {
+ } from 'lucide-react';
+ import { ContactTagSummary, ShareRecipientAssociation } from '@/types/sharing';
+ 
++export const SUGGESTED_CONTACT_TAGS: readonly string[] = [
++  'Clients',
++  'Recruiters',
++  'Colleagues',
++  'Friends',
++  'Family',
++  'Mentors',
++  'Investors',
++  'Business Partners',
++  'Customers',
++  'Vendors',
++  'Event Attendees'
++];
++
+ export interface RecipientsRefreshPayload {
+   recipients: ShareRecipientAssociation[];
+   contactTags: ContactTagSummary[];
+@@ -63,6 +77,8 @@ export function RecipientPickerModal({
+ 
+   // Persistent contact tag management state
+   const [newTagName, setNewTagName] = useState('');
++  const [suggestedTagQuery, setSuggestedTagQuery] = useState('');
++  const [showSuggestedLibrary, setShowSuggestedLibrary] = useState(() => contactTags.length === 0);
+   const [isMutatingTags, setIsMutatingTags] = useState(false);
+   const [editingTagsForContactId, setEditingTagsForContactId] = useState<string | null>(null);
+   const [inlineNewTagByContact, setInlineNewTagByContact] = useState<Record<string, string>>({});
+@@ -145,6 +161,73 @@ export function RecipientPickerModal({
+     });
+   }, [contacts, effectiveTagFilter, searchQuery]);
+ 
++  const availableSuggestedTags = useMemo(() => {
++    const existingNormalized = new Set(resolvedContactTags.map((t) => t.name.trim().toLowerCase()));
++    const q = suggestedTagQuery.trim().toLowerCase();
++    return SUGGESTED_CONTACT_TAGS.filter((suggestion) => {
++      const norm = suggestion.toLowerCase();
++      if (existingNormalized.has(norm)) return false;
++      if (q && !norm.includes(q)) return false;
++      return true;
++    });
++  }, [resolvedContactTags, suggestedTagQuery]);
++
++  const handleSelectSuggestedTag = async (suggestedName: string) => {
++    const clean = suggestedName.trim();
++    if (!clean || isMutatingTags) return;
++
++    const existing = resolvedContactTags.find(
++      (t) => t.name.trim().toLowerCase() === clean.toLowerCase()
++    );
++    if (existing) {
++      if (draftSelectedIds.length > 0) {
++        await handleAssignOrRemoveTag(draftSelectedIds, existing.name, 'add');
++      } else {
++        setTagFeedback({
++          type: 'error',
++          text: `"${existing.name}" is already in your contact tags.`
++        });
++      }
++      return;
++    }
++
++    setIsMutatingTags(true);
++    setTagFeedback(null);
++    try {
++      const res = await fetch('/api/share/recipients', {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({
++          name: clean,
++          recipientIds: draftSelectedIds
++        })
++      });
++      const data = await res.json().catch(() => ({}));
++      if (res.status === 401) {
++        onAuthRequired?.();
++        throw new Error(data.error || 'Session expired. Please sign in again.');
++      }
++      if (!res.ok) {
++        throw new Error(data.error || 'Failed to add suggested tag.');
++      }
++      applyApiPayload(data);
++      setTagFeedback({
++        type: 'success',
++        text:
++          draftSelectedIds.length > 0
++            ? `Added "${clean}" and tagged ${draftSelectedIds.length} selected contact(s).`
++            : `Added "${clean}" to your personal contact tags.`
++      });
++    } catch (err: unknown) {
++      setTagFeedback({
++        type: 'error',
++        text: err instanceof Error ? err.message : 'Could not add suggested tag.'
++      });
++    } finally {
++      setIsMutatingTags(false);
++    }
++  };
++
+   const selectedContacts = useMemo(() => {
+     const byId = new Map(contacts.map((c) => [c.id, c]));
+     return draftSelectedIds
+@@ -583,6 +666,74 @@ export function RecipientPickerModal({
+               })}
+             </div>
+           )}
++
++          {/* Suggested Tags Library (Private personal catalog, never exposed publicly) */}
++          <div className="pt-1 border-t border-zinc-200/80 dark:border-zinc-800/80 space-y-2">
++            <div className="flex items-center justify-between gap-2">
++              <button
++                type="button"
++                onClick={() => setShowSuggestedLibrary((v) => !v)}
++                aria-expanded={showSuggestedLibrary}
++                data-testid="toggle-suggested-tags-btn"
++                className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white flex items-center gap-1 cursor-pointer"
++              >
++                <Plus className="w-3 h-3" />
++                <span>Suggested Tags Library</span>
++                {availableSuggestedTags.length > 0 && (
++                  <span className="text-[10px] text-zinc-400 font-mono">
++                    ({availableSuggestedTags.length})
++                  </span>
++                )}
++              </button>
++              <span className="text-[10px] text-zinc-400">
++                Private to you
++              </span>
++            </div>
++
++            {showSuggestedLibrary && (
++              <div data-testid="suggested-tags-library" className="space-y-2">
++                <div className="relative">
++                  <Search className="w-3 h-3 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
++                  <input
++                    type="text"
++                    value={suggestedTagQuery}
++                    onChange={(e) => setSuggestedTagQuery(e.target.value)}
++                    placeholder="Filter suggestions (e.g. Clients, Recruiters)..."
++                    aria-label="Filter suggested contact tags"
++                    className="w-full pl-7 pr-3 py-1 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/15 dark:focus:ring-white/20"
++                  />
++                </div>
++
++                {availableSuggestedTags.length > 0 ? (
++                  <div className="flex flex-wrap gap-1.5">
++                    {availableSuggestedTags.map((suggestion) => (
++                      <button
++                        key={suggestion}
++                        type="button"
++                        disabled={isMutatingTags}
++                        onClick={() => handleSelectSuggestedTag(suggestion)}
++                        title={
++                          draftSelectedIds.length > 0
++                            ? `Save & apply "${suggestion}" to ${draftSelectedIds.length} selected contact(s)`
++                            : `Add "${suggestion}" to your contact tags`
++                        }
++                        className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-dashed border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 hover:border-zinc-900 dark:hover:border-white hover:text-zinc-950 dark:hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-45"
++                      >
++                        <Plus className="w-2.5 h-2.5 opacity-70" />
++                        <span>{suggestion}</span>
++                      </button>
++                    ))}
++                  </div>
++                ) : (
++                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
++                    {suggestedTagQuery.trim()
++                      ? 'No suggested tags match your search.'
++                      : 'All suggested tags are already in your personal tag library.'}
++                  </p>
++                )}
++              </div>
++            )}
++          </div>
+         </div>
+ 
+         {/* Contact Rows */}
+diff --git a/Avtive-Profiles-main/src/components/sharing/UnifiedShareWorkspace.tsx b/Avtive-Profiles-main/src/components/sharing/UnifiedShareWorkspace.tsx
+index 30e3e44..106bdff 100644
+--- a/Avtive-Profiles-main/src/components/sharing/UnifiedShareWorkspace.tsx
++++ b/Avtive-Profiles-main/src/components/sharing/UnifiedShareWorkspace.tsx
+@@ -18,6 +18,7 @@ import {
+   Users,
+   Tag,
+   Lock,
++  Plus,
+   ChevronDown,
+   Loader2,
+   Clock,
+@@ -167,6 +168,7 @@ export function UnifiedShareWorkspace({
+   // Quick Save Template inside Share tab
+   const [showQuickSaveTpl, setShowQuickSaveTpl] = useState(false);
+   const [quickTplName, setQuickTplName] = useState('');
++  const [quickTplDescription, setQuickTplDescription] = useState('');
+   const [isSavingQuickTpl, setIsSavingQuickTpl] = useState(false);
+ 
+   // Templates State & Auto-save / Unsaved Selection Prompt
+@@ -959,6 +961,7 @@ export function UnifiedShareWorkspace({
+         headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify({
+           name: quickTplName.trim(),
++          description: quickTplDescription.trim() || undefined,
+           selectedFields,
+           profileId: activeProfile.id
+         })
+@@ -984,6 +987,7 @@ export function UnifiedShareWorkspace({
+       setDraftTemplateIdByProfile((prev) => ({ ...prev, [activeProfile.id]: data.template.id }));
+       setShowQuickSaveTpl(false);
+       setQuickTplName('');
++      setQuickTplDescription('');
+       setStatusFeedback({ type: 'success', text: `Saved custom template "${data.template.name}".` });
+     } catch (err: unknown) {
+       setStatusFeedback({
+@@ -1280,8 +1284,22 @@ export function UnifiedShareWorkspace({
+ 
+             {/* Step 1: Preset */}
+             <div className="space-y-2">
+-              <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+-                1 · Preset
++              <div className="flex items-center justify-between gap-2">
++                <div className="flex items-center gap-2">
++                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
++                    1 · Preset
++                  </span>
++                  <button
++                    type="button"
++                    data-testid="preset-add-template-btn"
++                    onClick={() => setShowQuickSaveTpl((v) => !v)}
++                    aria-label="Create custom preset template"
++                    title="Create custom template from current fields"
++                    className="w-6 h-6 rounded-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 hover:bg-black hover:text-white hover:border-black dark:hover:bg-white dark:hover:text-black flex items-center justify-center transition-colors cursor-pointer"
++                  >
++                    <Plus className="w-3.5 h-3.5" />
++                  </button>
++                </div>
+               </div>
+               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                 {(['everything', 'general', 'personal', 'embedded_jobs'] as const).map((pKey) => {
+@@ -1303,6 +1321,75 @@ export function UnifiedShareWorkspace({
+                   );
+                 })}
+               </div>
++
++              {/* Inline Create Custom Template Form (triggered by + beside Preset or Save Preset) */}
++              {showQuickSaveTpl && (
++                <form
++                  onSubmit={handleSaveQuickTemplate}
++                  data-testid="quick-save-template-form"
++                  className="p-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] space-y-2 shadow-2xs"
++                >
++                  <div className="flex items-center justify-between gap-2">
++                    <span className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
++                      Save custom preset template ({selectedFields.length} fields)
++                    </span>
++                    <button
++                      type="button"
++                      onClick={() => {
++                        setShowQuickSaveTpl(false);
++                        setQuickTplName('');
++                        setQuickTplDescription('');
++                      }}
++                      aria-label="Cancel custom preset"
++                      className="text-zinc-400 hover:text-zinc-800 dark:hover:text-white cursor-pointer"
++                    >
++                      <X className="w-3.5 h-3.5" />
++                    </button>
++                  </div>
++                  <div className="grid grid-cols-1 @md:grid-cols-2 gap-2">
++                    <input
++                      type="text"
++                      required
++                      value={quickTplName}
++                      onChange={(e) => setQuickTplName(e.target.value)}
++                      placeholder="Template name (e.g. Investor Pitch)..."
++                      aria-label="Custom template name"
++                      maxLength={60}
++                      className="w-full min-w-0 px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/15"
++                    />
++                    <input
++                      type="text"
++                      value={quickTplDescription}
++                      onChange={(e) => setQuickTplDescription(e.target.value)}
++                      placeholder="Description (optional)..."
++                      aria-label="Custom template description"
++                      maxLength={140}
++                      className="w-full min-w-0 px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/15"
++                    />
++                  </div>
++                  <div className="flex items-center justify-end gap-2">
++                    <button
++                      type="button"
++                      onClick={() => {
++                        setShowQuickSaveTpl(false);
++                        setQuickTplName('');
++                        setQuickTplDescription('');
++                      }}
++                      className="px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 text-xs font-semibold cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-900"
++                    >
++                      Cancel
++                    </button>
++                    <button
++                      type="submit"
++                      disabled={isSavingQuickTpl || !quickTplName.trim()}
++                      className="px-3.5 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
++                    >
++                      {isSavingQuickTpl && <Loader2 className="w-3 h-3 animate-spin" />}
++                      <span>{isSavingQuickTpl ? 'Saving...' : 'Save Template'}</span>
++                    </button>
++                  </div>
++                </form>
++              )}
+             </div>
+ 
+             {/* Step 2: Fields & Preview Bar */}
+@@ -1444,30 +1531,6 @@ export function UnifiedShareWorkspace({
+               </div>
+             )}
+ 
+-            {/* Quick Save Custom Template Form */}
+-            {showQuickSaveTpl && (
+-              <form
+-                onSubmit={handleSaveQuickTemplate}
+-                className="p-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111111] flex items-center gap-2"
+-              >
+-                <input
+-                  type="text"
+-                  required
+-                  value={quickTplName}
+-                  onChange={(e) => setQuickTplName(e.target.value)}
+-                  placeholder="Custom template name..."
+-                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-950 dark:text-white"
+-                />
+-                <button
+-                  type="submit"
+-                  disabled={isSavingQuickTpl}
+-                  className="px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-bold shrink-0 cursor-pointer"
+-                >
+-                  {isSavingQuickTpl ? 'Saving...' : 'Save'}
+-                </button>
+-              </form>
+-            )}
+-
+             {/* Inline Recipient Live Preview */}
+             {showLivePreview && (
+               <LiveSharePreview profile={activeProfile} selectedFields={selectedFields} />
+diff --git a/Avtive-Profiles-main/src/lib/storage/cloudinary.ts b/Avtive-Profiles-main/src/lib/storage/cloudinary.ts
+index 90758d6..2968db8 100644
+--- a/Avtive-Profiles-main/src/lib/storage/cloudinary.ts
++++ b/Avtive-Profiles-main/src/lib/storage/cloudinary.ts
+@@ -45,7 +45,82 @@ export interface CloudinaryUploadResult {
+ export function normalizeMimeType(mimeType: string = 'image/jpeg'): string {
+   const base = (mimeType || 'image/jpeg').split(';')[0].trim().toLowerCase();
+   if (!base || !base.includes('/')) return 'image/jpeg';
+-  return base === 'image/jpg' ? 'image/jpeg' : base;
++  if (base === 'image/jpg') return 'image/jpeg';
++  if (base === 'video/mov' || base === 'video/x-quicktime') return 'video/quicktime';
++  if (base === 'video/x-m4v') return 'video/mp4';
++  return base;
++}
++
++export interface SignedCloudinaryVideoUploadResult {
++  success: boolean;
++  uploadUrl?: string;
++  params?: {
++    api_key: string;
++    timestamp: number;
++    signature: string;
++    folder: string;
++    public_id: string;
++    overwrite: string;
++  };
++  error?: string;
++}
++
++/**
++ * Generates short-lived authenticated parameters so the browser can upload
++ * validated videos (>4MB up to 25MB) directly to Cloudinary without hitting
++ * serverless request body size caps.
++ */
++export function createSignedCloudinaryVideoUploadParams({
++  folder = 'media',
++  filename
++}: {
++  folder?: string;
++  filename: string;
++}): SignedCloudinaryVideoUploadResult {
++  const cName = process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_NAME || cloudName;
++  const aKey = process.env.CLOUDINARY_API_KEY || process.env.CLOUDINARY_KEY || apiKey;
++  const aSecret = process.env.CLOUDINARY_API_SECRET || process.env.CLOUDINARY_SECRET || apiSecret;
++
++  if (!cName || !aKey || !aSecret) {
++    return {
++      success: false,
++      error: 'Cloudinary storage is not configured (missing CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, or CLOUDINARY_API_SECRET).'
++    };
++  }
++
++  cloudinary.config({
++    cloud_name: cName,
++    api_key: aKey,
++    api_secret: aSecret,
++    secure: true
++  });
++
++  const cleanPublicId = filename.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_');
++  const fullFolder = `avtive/${folder}`;
++  const timestamp = Math.floor(Date.now() / 1000);
++  const overwrite = 'true';
++  const signature = cloudinary.utils.api_sign_request(
++    {
++      timestamp,
++      folder: fullFolder,
++      public_id: cleanPublicId,
++      overwrite
++    },
++    aSecret
++  );
++
++  return {
++    success: true,
++    uploadUrl: `https://api.cloudinary.com/v1_1/${cName}/video/upload`,
++    params: {
++      api_key: aKey,
++      timestamp,
++      signature,
++      folder: fullFolder,
++      public_id: cleanPublicId,
++      overwrite
++    }
++  };
+ }
+ 
+ /**
+diff --git a/Avtive-Profiles-main/src/lib/storage/index.ts b/Avtive-Profiles-main/src/lib/storage/index.ts
+index 7b0edbe..4e81ee6 100644
+--- a/Avtive-Profiles-main/src/lib/storage/index.ts
++++ b/Avtive-Profiles-main/src/lib/storage/index.ts
+@@ -2,7 +2,12 @@ export {
+   isCloudinaryConfigured,
+   uploadToCloudinary,
+   deleteFromCloudinary,
+-  ensureCloudinaryAssetUrl
++  ensureCloudinaryAssetUrl,
++  createSignedCloudinaryVideoUploadParams,
++  normalizeMimeType
+ } from './cloudinary';
+ 
+-export type { CloudinaryUploadResult } from './cloudinary';
++export type {
++  CloudinaryUploadResult,
++  SignedCloudinaryVideoUploadResult
++} from './cloudinary';
+diff --git a/Avtive-Profiles-main/tests/mobile-sharing-templates-settings.test.tsx b/Avtive-Profiles-main/tests/mobile-sharing-templates-settings.test.tsx
+index aacb622..da3fd07 100644
+--- a/Avtive-Profiles-main/tests/mobile-sharing-templates-settings.test.tsx
++++ b/Avtive-Profiles-main/tests/mobile-sharing-templates-settings.test.tsx
+@@ -17,6 +17,7 @@ const collections: Record<string, any[]> = {
+   share_templates: [],
+   share_recipients: [],
+   contact_tags: [],
++  contact_tag_links: [],
+ };
+ 
+ function clone<T>(v: T): T {
+@@ -112,6 +113,23 @@ function createFakeCollection(name: string) {
+       }
+       return { acknowledged: true, deletedCount: 0 };
+     },
++    deleteMany: async (filter: any) => {
++      const before = collections[name].length;
++      collections[name] = collections[name].filter((d) => !matchesFilter(d, filter));
++      return { acknowledged: true, deletedCount: before - collections[name].length };
++    },
++    updateMany: async (filter: any, update: any) => {
++      let modified = 0;
++      for (const doc of collections[name]) {
++        if (matchesFilter(doc, filter)) {
++          if (update.$set) {
++            for (const [p, val] of Object.entries(update.$set)) setNested(doc, p, clone(val));
++          }
++          modified++;
++        }
++      }
++      return { acknowledged: true, matchedCount: modified, modifiedCount: modified };
++    },
+     indexes: async () => [],
+     createIndex: async () => 'idx',
+   };
+@@ -162,7 +180,13 @@ import {
+   POST as templateDuplicatePOST,
+   DELETE as templateDELETE,
+ } from '../src/app/api/share/templates/[id]/route';
+-import { GET as recipientsGET } from '../src/app/api/share/recipients/route';
++import {
++  GET as recipientsGET,
++  POST as recipientsPOST,
++  PATCH as recipientsPATCH,
++  DELETE as recipientsDELETE,
++} from '../src/app/api/share/recipients/route';
++import { POST as uploadPOST } from '../src/app/api/upload/route';
+ import { GET as shareLinksGET, POST as shareLinksPOST } from '../src/app/api/share/links/route';
+ 
+ const BASE_PROFILE: ProfileData = {
+@@ -310,6 +334,9 @@ function setupDomAndFetch() {
+       });
+     }
+     if (urlStr.includes('/api/share/recipients')) {
++      if (method === 'POST') return recipientsPOST(new NextRequest(fullUrl, reqInit));
++      if (method === 'PATCH') return recipientsPATCH(new NextRequest(fullUrl, reqInit));
++      if (method === 'DELETE') return recipientsDELETE(new NextRequest(fullUrl, reqInit));
+       return recipientsGET(new NextRequest(fullUrl, reqInit));
+     }
+     if (urlStr.includes('/api/share/links')) {
+@@ -717,7 +744,7 @@ async function runTests() {
+ 
+       const mobileEditBtn = Array.from(
+         container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
+-      ).find((b) => (b.textContent || '').trim() === 'Edit Profile') as HTMLButtonElement;
++      ).find((b) => (b.textContent || '').trim() === 'Edit') as HTMLButtonElement;
+       await React.act(async () => {
+         mobileEditBtn.click();
+       });
+@@ -766,7 +793,7 @@ async function runTests() {
+       // Re-enter Phone Edit, edit Name, and click Done
+       const mobileEditBtn2 = Array.from(
+         container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
+-      ).find((b) => (b.textContent || '').trim() === 'Edit Profile') as HTMLButtonElement;
++      ).find((b) => (b.textContent || '').trim() === 'Edit') as HTMLButtonElement;
+       await React.act(async () => {
+         mobileEditBtn2.click();
+       });
+@@ -788,19 +815,15 @@ async function runTests() {
+         'Clicking Save saves without exiting Phone Edit mode'
+       );
+ 
+-      // Verify in-phone Sections management drawer opens inside phone frame during Phone Edit
++      // Verify Edit-mode Hero Sections slider button is removed while ProfileSectionTabBar stays intact
+       const phoneSectionsBtn = container.querySelector(
+-        '#mobile-profile-scroll-panel button[aria-label="Toggle profile sections slider"]'
++        '#mobile-profile-scroll-panel button[aria-label*="sections slider"]'
+       ) as HTMLButtonElement | null;
+-      if (phoneSectionsBtn) {
+-        await React.act(async () => {
+-          phoneSectionsBtn.click();
+-        });
+-        assert.ok((container.textContent || '').includes('Sections'), 'In-phone Sections drawer opens');
+-        await React.act(async () => {
+-          phoneSectionsBtn.click();
+-        });
+-      }
++      assert.strictEqual(phoneSectionsBtn, null, 'Edit-mode Sections slider button must be removed');
++      assert.ok(
++        container.querySelector('#mobile-profile-scroll-panel [data-testid="profile-section-tabbar"]'),
++        'ProfileSectionTabBar stays active during Edit mode'
++      );
+ 
+       await React.act(async () => {
+         setNativeInput(phoneNameInput2, 'Elena Saved Phone', env.dom.window);
+@@ -825,7 +848,7 @@ async function runTests() {
+       // Open Share from inside phone
+       const mobileShareBtn = Array.from(
+         container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
+-      ).find((b) => (b.textContent || '').trim() === 'Share Profile') as HTMLButtonElement;
++      ).find((b) => (b.textContent || '').trim() === 'Share') as HTMLButtonElement;
+       await React.act(async () => {
+         mobileShareBtn.click();
+         await new Promise((r) => setTimeout(r, 40));
+@@ -851,6 +874,336 @@ async function runTests() {
+     }
+   });
+ 
++  await test('Preset + button opens inline custom template form and saves without mutating built-ins', async () => {
++    collections.share_templates = [];
++    const env = setupDomAndFetch();
++    try {
++      const React = await import('react');
++      const { createRoot } = await import('react-dom/client');
++      const { UnifiedShareWorkspace } = await import('../src/components/sharing/UnifiedShareWorkspace');
++
++      const container = env.dom.window.document.getElementById('root')!;
++      const root = createRoot(container);
++      await React.act(async () => {
++        root.render(
++          React.createElement(UnifiedShareWorkspace, {
++            isOpen: true,
++            onClose: () => {},
++            profile: clone(BASE_PROFILE),
++            userProfiles: [clone(BASE_PROFILE)],
++            viewMode: 'mobile',
++          })
++        );
++      });
++      await React.act(async () => {
++        await new Promise((r) => setTimeout(r, 40));
++      });
++
++      const addPresetBtn = container.querySelector('[data-testid="preset-add-template-btn"]') as HTMLButtonElement | null;
++      assert.ok(addPresetBtn, 'Visible + icon button renders beside 1 · Preset');
++      await React.act(async () => {
++        addPresetBtn!.click();
++      });
++
++      const form = container.querySelector('[data-testid="quick-save-template-form"]') as HTMLFormElement | null;
++      assert.ok(form, 'Clicking + opens custom template creation form');
++
++      const nameInput = form!.querySelector('input[aria-label="Custom template name"]') as HTMLInputElement;
++      const descInput = form!.querySelector('input[aria-label="Custom template description"]') as HTMLInputElement;
++      assert.ok(nameInput && descInput, 'Form includes Name and optional Description inputs');
++
++      await React.act(async () => {
++        setNativeInput(nameInput, 'Investor Pitch', env.dom.window);
++        setNativeInput(descInput, 'Concise investor card preset', env.dom.window);
++      });
++
++      await React.act(async () => {
++        form!.dispatchEvent(new env.dom.window.Event('submit', { bubbles: true, cancelable: true }));
++        await new Promise((r) => setTimeout(r, 40));
++      });
++
++      const postCalls = env.templateApiCalls.filter((c) => c.method === 'POST' && c.url.endsWith('/api/share/templates'));
++      assert.strictEqual(postCalls.length, 1, 'Submitting form saves via single POST /api/share/templates endpoint');
++      assert.strictEqual(postCalls[0].body.name, 'Investor Pitch');
++      assert.strictEqual(postCalls[0].body.description, 'Concise investor card preset');
++      assert.ok(collections.share_templates.some((t) => t.name === 'Investor Pitch'), 'Custom template saved to database');
++      assert.ok(
++        (container.querySelector('[data-testid="template-sync-status"]')?.textContent || '').includes('Investor Pitch'),
++        'New custom template becomes active immediately'
++      );
++
++      await React.act(async () => {
++        root.unmount();
++      });
++    } finally {
++      env.cleanup();
++    }
++  });
++
++  await test('Suggested Contact Tags Library supports empty personal library, search, deduplication, and never leaks publicly', async () => {
++    collections.contact_tags = [];
++    collections.contact_tag_links = [];
++    const env = setupDomAndFetch();
++    try {
++      const React = await import('react');
++      const { createRoot } = await import('react-dom/client');
++      const { RecipientPickerModal } = await import('../src/components/sharing/RecipientPickerModal');
++      const { sanitizeProfileForPublic } = await import('../src/lib/db/profiles');
++      const { sanitizeProfileForShare } = await import('../src/lib/sharing/sanitize');
++
++      let savedPayload: any = null;
++      const container = env.dom.window.document.getElementById('root')!;
++      const root = createRoot(container);
++      await React.act(async () => {
++        root.render(
++          React.createElement(RecipientPickerModal, {
++            contacts: [
++              { id: 'c-1', name: 'Marcus Chen', designation: 'Partner', company: 'Northstar', source: 'connection', tags: [] },
++            ],
++            contactTags: [],
++            activeContactTags: [],
++            eventLabels: ['Summit 2026'],
++            selectedRecipients: [],
++            selectedEventLabel: '',
++            isLoading: false,
++            onSaveSelection: () => {},
++            onContactsDataChange: (p) => {
++              savedPayload = p;
++              root.render(
++                React.createElement(RecipientPickerModal, {
++                  contacts: p.recipients,
++                  contactTags: p.contactTags,
++                  activeContactTags: p.activeContactTags,
++                  eventLabels: p.eventLabels,
++                  selectedRecipients: [],
++                  selectedEventLabel: '',
++                  isLoading: false,
++                  onSaveSelection: () => {},
++                  onContactsDataChange: () => {},
++                  onBack: () => {},
++                })
++              );
++            },
++            onBack: () => {},
++          })
++        );
++      });
++
++      const library = container.querySelector('[data-testid="suggested-tags-library"]');
++      assert.ok(library, 'Suggested Tags Library opens when personal tag library is empty');
++      const filterInput = container.querySelector('input[aria-label="Filter suggested contact tags"]') as HTMLInputElement;
++      await React.act(async () => {
++        setNativeInput(filterInput, 'Inv', env.dom.window);
++      });
++      const suggestionButtons = Array.from(library!.querySelectorAll('button')).map((b) => (b.textContent || '').trim());
++      assert.ok(suggestionButtons.includes('Investors'), 'Filtering suggests matching library tag Investors');
++
++      const investorsBtn = Array.from(library!.querySelectorAll('button')).find(
++        (b) => (b.textContent || '').trim() === 'Investors'
++      ) as HTMLButtonElement;
++      await React.act(async () => {
++        investorsBtn.click();
++        await new Promise((r) => setTimeout(r, 40));
++      });
++
++      assert.ok(savedPayload?.contactTags?.some((t: any) => t.name === 'Investors'), 'Clicking suggestion saves Investors into personal library');
++      assert.strictEqual(
++        collections.contact_tags.filter((t) => t.normalizedName === 'investors').length,
++        1,
++        'Does not create duplicate Investors tag'
++      );
++
++      // Privacy guarantee: personal contact tags never appear on sanitized public/shared payloads
++      const publicSanitized = JSON.stringify(sanitizeProfileForPublic(clone(BASE_PROFILE)));
++      const shareSanitized = JSON.stringify(sanitizeProfileForShare(clone(BASE_PROFILE), ['name', 'headline', 'email']));
++      assert.ok(!publicSanitized.includes('contactTags') && !publicSanitized.includes('Investors'));
++      assert.ok(!shareSanitized.includes('contactTags') && !shareSanitized.includes('Investors'));
++
++      await React.act(async () => {
++        root.unmount();
++      });
++    } finally {
++      env.cleanup();
++    }
++  });
++
++  await test('Video validation and /api/upload handle MOV/MP4/WebM, empty browser MIME, signatures, and signed >4MB requests cleanly', async () => {
++    const { validateVideoIntroFile, parseExternalVideoUrl } = await import(
++      '../src/components/profile-sections/ProfileIntroductionMedia'
++    );
++
++    assert.strictEqual(
++      validateVideoIntroFile({ name: 'clip.mov', type: '', size: 1024 * 1024 }).valid,
++      true,
++      'Validates .mov even when browser leaves MIME empty'
++    );
++    assert.strictEqual(
++      validateVideoIntroFile({ name: 'clip.mp4', type: 'application/octet-stream', size: 12 * 1024 * 1024 }).valid,
++      true,
++      'Validates 12MB .mp4 with generic octet-stream MIME'
++    );
++    const tooLarge = validateVideoIntroFile({ name: 'huge.mp4', type: 'video/mp4', size: 26 * 1024 * 1024 });
++    assert.strictEqual(tooLarge.valid, false);
++    assert.ok(tooLarge.error?.includes('25MB'));
++
++    const unsupported = validateVideoIntroFile({ name: 'bad.exe', type: 'application/x-msdownload', size: 1024 });
++    assert.strictEqual(unsupported.valid, false);
++    assert.ok(unsupported.error?.includes('MP4, WebM, or MOV'));
++
++    // Reject forged video header signature on /api/upload
++    const fakeForm = new FormData();
++    fakeForm.append('file', new File([Buffer.from('not-a-valid-video-header-at-all')], 'fake.mp4', { type: '' }));
++    const forgedRes = await uploadPOST(
++      new NextRequest('http://localhost:3000/api/upload', {
++        method: 'POST',
++        body: fakeForm as any,
++      })
++    );
++    assert.strictEqual(forgedRes.status, 400);
++    const forgedJson = await forgedRes.json();
++    assert.ok(forgedJson.error.includes('signature'));
++
++    // Reject >25MB on sign-video request
++    const oversizeSignRes = await uploadPOST(
++      new NextRequest('http://localhost:3000/api/upload', {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({
++          action: 'sign-video',
++          filename: 'intro.mov',
++          mimeType: '',
++          size: 30 * 1024 * 1024,
++        }),
++      })
++    );
++    assert.strictEqual(oversizeSignRes.status, 400);
++    const oversizeSignJson = await oversizeSignRes.json();
++    assert.ok(oversizeSignJson.error.includes('25MB'));
++
++    // External video URL embed parser coverage (YouTube live + Instagram reels)
++    assert.strictEqual(
++      parseExternalVideoUrl('https://youtube.com/live/dQw4w9WgXcQ').embedUrl,
++      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0'
++    );
++    assert.strictEqual(
++      parseExternalVideoUrl('https://www.instagram.com/reels/C1234567890/').embedUrl,
++      'https://www.instagram.com/reel/C1234567890/embed'
++    );
++  });
++
++  await test('Mobile view text wraps naturally without ellipsis clipping across Hero, Sections, and Virtual Card', async () => {
++    const env = setupDomAndFetch();
++    try {
++      const React = await import('react');
++      const { createRoot } = await import('react-dom/client');
++      const { AppRouterContext } = await import('next/dist/shared/lib/app-router-context.shared-runtime');
++      const { AvtiveDigitalCard } = await import('../src/components/card/AvtiveDigitalCard');
++      const { HeaderNav } = await import('../src/components/layout/HeaderNav');
++
++      const mockRouter: any = {
++        back: () => {},
++        forward: () => {},
++        refresh: () => {},
++        push: () => {},
++        replace: () => {},
++        prefetch: () => {},
++        bfcacheId: 'test',
++      };
++
++      const longProfile: ProfileData = {
++        ...clone(BASE_PROFILE),
++        name: 'Alexandria Montgomery-Fitzgerald',
++        headline: 'Principal Distributed Systems & Cross-Border Digital Identity Architect',
++        designation: 'VP of Decentralized Infrastructure and Mobile Platform Engineering',
++        email: 'alexandria.montgomery.fitzgerald@enterprise-identity.example.com',
++        socialLinks: [
++          {
++            platform: 'linkedin',
++            label: 'LinkedIn Executive Profile',
++            url: 'https://www.linkedin.com/in/alexandria-montgomery-fitzgerald-identity',
++            visible: true,
++          },
++        ],
++        resumeUrl: 'https://example.com/alexandria-cv.pdf',
++        resumeFileName: 'Alexandria_Montgomery_Fitzgerald_2026_Curriculum_Vitae.pdf',
++        sectionOrder: ['personalDetails', 'contactInfo', 'socialLinks', 'experience', 'skills', 'services', 'resume', 'virtualCard'],
++        sectionVisibility: {
++          personalDetails: true,
++          contactInfo: true,
++          socialLinks: true,
++          experience: true,
++          skills: true,
++          services: true,
++          resume: true,
++          virtualCard: true,
++        },
++      };
++
++      const container = env.dom.window.document.getElementById('root')!;
++      const root = createRoot(container);
++      await React.act(async () => {
++        root.render(
++          React.createElement(
++            AppRouterContext.Provider,
++            { value: mockRouter },
++            React.createElement(
++              React.Fragment,
++              null,
++              React.createElement(HeaderNav, {
++                currentProfile: longProfile,
++                canEdit: true,
++                onOpenEdit: () => {},
++                onOpenShare: () => {},
++              }),
++              React.createElement(AvtiveDigitalCard, {
++                profile: longProfile,
++                viewMode: 'mobile',
++                canEdit: true,
++                isEditing: false,
++                onOpenEdit: () => {},
++                onOpenShare: () => {},
++              })
++            )
++          )
++        );
++      });
++
++      const headerButtonsText = Array.from(container.querySelectorAll('header button')).map((b) =>
++        (b.textContent || '').trim()
++      );
++      assert.ok(headerButtonsText.includes('Edit'), 'HeaderNav displays shortened Edit label');
++      assert.ok(headerButtonsText.includes('Share'), 'HeaderNav displays shortened Share label');
++      assert.strictEqual(headerButtonsText.includes('Edit Profile'), false);
++      assert.strictEqual(headerButtonsText.includes('Share Profile'), false);
++
++      const resumeFilenameEl = Array.from(container.querySelectorAll('p')).find((p) =>
++        (p.textContent || '').includes('Curriculum_Vitae.pdf')
++      );
++      assert.ok(resumeFilenameEl, 'Resume filename renders in mobile view');
++      assert.strictEqual(resumeFilenameEl!.className.includes('truncate'), false, 'Resume filename wraps without truncate ellipsis');
++
++      const socialUrlEl = Array.from(container.querySelectorAll('p')).find((p) =>
++        (p.textContent || '').includes('alexandria-montgomery-fitzgerald-identity')
++      );
++      assert.ok(socialUrlEl, 'Social URL renders cleanly in mobile view');
++      assert.strictEqual(socialUrlEl!.className.includes('truncate'), false, 'Social URL wraps cleanly instead of truncating');
++
++      const heroButtonsText = Array.from(container.querySelectorAll('#section-hero button')).map((b) =>
++        (b.textContent || '').trim()
++      );
++      assert.ok(heroButtonsText.includes('Edit'), 'Mobile Hero shows shortened Edit button');
++      assert.ok(heroButtonsText.includes('Share'), 'Mobile Hero shows shortened Share button');
++      assert.strictEqual(heroButtonsText.includes('Edit Profile'), false);
++      assert.strictEqual(heroButtonsText.includes('Share Profile'), false);
++
++      await React.act(async () => {
++        root.unmount();
++      });
++    } finally {
++      env.cleanup();
++    }
++  });
++
+   console.log(`\n✓ Suite complete: ${passed} passed, 0 failed.\n`);
+ }
+ 
+diff --git a/Avtive-Profiles-main/tests/phase2-editor-redesign.test.tsx b/Avtive-Profiles-main/tests/phase2-editor-redesign.test.tsx
+index ff901be..42003de 100644
+--- a/Avtive-Profiles-main/tests/phase2-editor-redesign.test.tsx
++++ b/Avtive-Profiles-main/tests/phase2-editor-redesign.test.tsx
+@@ -772,28 +772,28 @@ async function runTests() {
+         mobileNav,
+         `Section navigation must render inside smartphone phone panel (text=${mobilePanelEl?.textContent?.slice(0, 160)})`
+       );
+-      // Owner sees identical owner actions (Edit Profile & Share Profile) in BOTH Desktop & Mobile preview
++      // Owner sees identical owner actions (Edit & Share) in BOTH Desktop & Mobile preview
+       const desktopHasEditProfile = Array.from(desktopPanelEl!.querySelectorAll('button')).some(
+-        (b) => (b.textContent || '').trim() === 'Edit Profile'
++        (b) => (b.textContent || '').trim() === 'Edit'
+       );
+       const mobileHasEditProfile = Array.from(mobilePanelEl!.querySelectorAll('button')).some(
+-        (b) => (b.textContent || '').trim() === 'Edit Profile'
++        (b) => (b.textContent || '').trim() === 'Edit'
+       );
+       const mobileHasShareProfile = Array.from(mobilePanelEl!.querySelectorAll('button')).some(
+-        (b) => (b.textContent || '').trim() === 'Share Profile'
++        (b) => (b.textContent || '').trim() === 'Share'
+       );
+-      assert.ok(desktopHasEditProfile, 'Owner sees Edit Profile on Desktop view');
+-      assert.ok(mobileHasEditProfile, 'Owner sees Edit Profile on Mobile preview');
+-      assert.ok(mobileHasShareProfile, 'Owner sees Share Profile on Mobile preview');
++      assert.ok(desktopHasEditProfile, 'Owner sees Edit on Desktop view');
++      assert.ok(mobileHasEditProfile, 'Owner sees Edit on Mobile preview');
++      assert.ok(mobileHasShareProfile, 'Owner sees Share on Mobile preview');
+       assert.strictEqual(
+         Array.from(mobilePanelEl!.querySelectorAll('button')).filter((b) => (b.textContent || '').trim() === 'Connect').length,
+         0,
+         'Owner mobile preview must not downgrade to visitor Connect button in My Profile mode'
+       );
+ 
+-      // Clicking Edit Profile INSIDE mobile preview opens full inline Edit mode INSIDE the mobile phone (synced live with desktop)
++      // Clicking Edit INSIDE mobile preview opens full inline Edit mode INSIDE the mobile phone (synced live with desktop)
+       const mobileHeroEditBtn = Array.from(mobilePanelEl!.querySelectorAll('button')).find(
+-        (b) => (b.textContent || '').trim() === 'Edit Profile'
++        (b) => (b.textContent || '').trim() === 'Edit'
+       ) as HTMLButtonElement | undefined;
+       assert.ok(mobileHeroEditBtn);
+       await React.act(async () => {
+@@ -820,11 +820,11 @@ async function runTests() {
+         'Cancel inside phone returns cleanly to Mobile Preview'
+       );
+ 
+-      // Clicking Share Profile INSIDE mobile preview opens Share workspace INSIDE the right-side phone
++      // Clicking Share INSIDE mobile preview opens Share workspace INSIDE the right-side phone
+       const mobileShareTrigger = Array.from(
+         container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')
+-      ).find((b) => (b.textContent || '').trim() === 'Share Profile') as HTMLButtonElement | undefined;
+-      assert.ok(mobileShareTrigger, 'Share Profile button exists inside mobile preview');
++      ).find((b) => (b.textContent || '').trim() === 'Share') as HTMLButtonElement | undefined;
++      assert.ok(mobileShareTrigger, 'Share button exists inside mobile preview');
+       await React.act(async () => {
+         mobileShareTrigger!.click();
+         await new Promise((r) => setTimeout(r, 20));
+@@ -874,9 +874,9 @@ async function runTests() {
+         'Selecting Public audience shows Share Details on both Desktop and Mobile'
+       );
+       assert.strictEqual(
+-        Array.from(mobileAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit Profile'),
++        Array.from(mobileAfterPublic.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit'),
+         false,
+-        'Selecting Public audience hides owner Edit Profile in mobile preview'
++        'Selecting Public audience hides owner Edit in mobile preview'
+       );
+ 
+       // Interactive visitor modal actions work from inside Mobile preview (QR & Connect)
+@@ -916,7 +916,7 @@ async function runTests() {
+         ownerAudienceBtn!.click();
+       });
+       assert.ok(
+-        Array.from(container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit Profile'),
++        Array.from(container.querySelector('#mobile-profile-scroll-panel')!.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === 'Edit'),
+         'Returning to My Profile restores owner actions in Mobile preview'
+       );
+       assert.strictEqual(
+@@ -1484,12 +1484,12 @@ async function runTests() {
+       assert.ok(!(container.textContent || '').includes('Elena Vance Discarded'), 'Discarded unsaved name does not remain in Preview or Phone');
+       assert.ok((container.querySelector('#mobile-profile-scroll-panel')!.textContent || '').includes('Elena Vance'), 'Original profile name restored in Phone after Discard');
+ 
+-      // Clicking Hero CTA Edit Profile button OR dispatching avtive_open_edit_mode also switches strictly inline
++      // Clicking Hero CTA Edit button OR dispatching avtive_open_edit_mode also switches strictly inline
+       const desktopPreviewScope = container.querySelector('[aria-label="Desktop Working Screen"]')!;
+       const heroEditBtn = Array.from(desktopPreviewScope.querySelectorAll('button')).find(
+-        (b) => (b.textContent || '').trim() === 'Edit Profile'
++        (b) => (b.textContent || '').trim() === 'Edit'
+       ) as HTMLButtonElement | undefined;
+-      assert.ok(heroEditBtn, 'Hero section Edit Profile button exists in preview');
++      assert.ok(heroEditBtn, 'Hero section Edit button exists in preview');
+       await React.act(async () => {
+         heroEditBtn!.click();
+       });

@@ -892,7 +892,9 @@ function PublicProfileClientInner({
         if (!autoClearFields.includes('coverImage')) autoClearFields.push('coverImage');
       }
       for (const [key, val] of Object.entries(sanitizedPartial)) {
-        if (Array.isArray(val) && val.length === 0) {
+        if (val === null) {
+          if (!autoClearFields.includes(key)) autoClearFields.push(key);
+        } else if (Array.isArray(val) && val.length === 0) {
           if (!autoClearFields.includes(key)) autoClearFields.push(key);
         } else if (typeof val === 'string' && val.trim() === '') {
           if (!autoClearFields.includes(key)) autoClearFields.push(key);

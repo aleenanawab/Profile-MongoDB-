@@ -344,16 +344,16 @@ export function PortfolioSection({
                         </div>
                       </div>
 
-                      <h3 className={`text-base font-bold ${theme.textPrimary} group-hover:${theme.accentText} transition-colors`}>
+                      <h3 className={`text-base font-bold break-words ${theme.textPrimary} group-hover:${theme.accentText} transition-colors`}>
                         {project.title}
                       </h3>
                       {project.description && (
-                        <p className={`text-xs ${theme.textSecondary} leading-relaxed mt-1`}>
+                        <p className={`text-xs ${theme.textSecondary} leading-relaxed whitespace-pre-line break-words mt-1`}>
                           {project.description}
                         </p>
                       )}
                       {project.contributors && (
-                        <p className={`text-[11px] ${theme.textMuted} mt-1`}>
+                        <p className={`text-[11px] ${theme.textMuted} break-words mt-1`}>
                           Contributors: {project.contributors}
                         </p>
                       )}

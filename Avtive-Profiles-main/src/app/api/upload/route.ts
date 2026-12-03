@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
-import { uploadToCloudinary } from '@/lib/storage';
+import {
+  uploadToCloudinary,
+  createSignedCloudinaryVideoUploadParams,
+  normalizeMimeType
+} from '@/lib/storage';
 import {
   getProfileByIdOrSlug,
   updateProfile,
@@ -33,6 +37,9 @@ const ALLOWED_VIDEO_MIMES = [
   'video/mp4',
   'video/webm',
   'video/quicktime',
+  'video/mov',
+  'video/x-quicktime',
+  'video/x-m4v',
   'video/x-matroska'
 ];
 const ALLOWED_VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov'];
@@ -41,6 +48,39 @@ const MAX_VIDEO_SIZE = 25 * 1024 * 1024; // 25MB
 const ALLOWED_DOCUMENT_MIMES = ['application/pdf'];
 const ALLOWED_DOCUMENT_EXTENSIONS = ['.pdf'];
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024; // 10MB
+
+const EXTENSION_TO_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.pdf': 'application/pdf'
+};
+
+function resolveUploadMimeType(rawMime?: string | null, originalName?: string): string {
+  const base = (rawMime || '').split(';')[0].trim().toLowerCase();
+  if (base && base !== 'application/octet-stream' && base.includes('/')) {
+    return normalizeMimeType(base);
+  }
+  if (originalName) {
+    const extMatch = originalName.match(/(\.[a-zA-Z0-9]+)$/);
+    const ext = extMatch ? extMatch[1].toLowerCase() : '';
+    if (ext && EXTENSION_TO_MIME[ext]) {
+      return EXTENSION_TO_MIME[ext];
+    }
+  }
+  return 'application/octet-stream';
+}
 
 function hasValidMediaSignature(buffer: Buffer, mimeType: string): boolean {
   if (mimeType === 'application/pdf') {
@@ -79,13 +119,15 @@ function hasValidMediaSignature(buffer: Buffer, mimeType: string): boolean {
     return buffer.length >= 4 && buffer.toString('ascii', 0, 4) === 'OggS';
   }
 
-  // Video / Audio containers: MP4 / M4A / QuickTime
-  if (mimeType.includes('mp4') || mimeType.includes('m4a') || mimeType.includes('quicktime')) {
-    if (buffer.length >= 8) {
-      const type = buffer.toString('ascii', 4, 8);
-      if (type === 'ftyp' || type === 'moov' || type === 'wide' || type === 'mdat') return true;
+  // Video / Audio containers: MP4 / M4A / QuickTime (.mov)
+  if (mimeType.includes('mp4') || mimeType.includes('m4a') || mimeType.includes('quicktime') || mimeType.includes('mov')) {
+    if (buffer.length < 8) return false;
+    const boxType = buffer.toString('ascii', 4, 8);
+    if (['ftyp', 'moov', 'wide', 'mdat', 'free', 'skip', 'pnot', 'uuid'].includes(boxType)) {
+      return true;
     }
-    return true;
+    const headerSlice = buffer.subarray(0, Math.min(64, buffer.length)).toString('ascii');
+    return headerSlice.includes('ftyp') || headerSlice.includes('moov');
   }
 
   // WebM (audio or video)
@@ -152,6 +194,93 @@ export async function POST(request: NextRequest) {
 
     if (contentType.includes('application/json')) {
       const jsonBody = await request.json().catch(() => ({}));
+
+      if (jsonBody.action === 'sign-video') {
+        const reqBucket = jsonBody.bucket === 'backgrounds' || jsonBody.bucket === 'background'
+          ? 'backgrounds'
+          : 'media';
+        const reqProfileId = typeof jsonBody.profileId === 'string' ? jsonBody.profileId : undefined;
+        const reqCompanyId = typeof jsonBody.companyId === 'string' ? jsonBody.companyId : undefined;
+        const reqName = typeof jsonBody.filename === 'string' ? jsonBody.filename : 'video.mp4';
+        const reqMime = resolveUploadMimeType(jsonBody.mimeType, reqName);
+        const reqSize = Number(jsonBody.size || 0);
+
+        const isAllowedVideoExt = ALLOWED_VIDEO_EXTENSIONS.some((ext) => reqName.toLowerCase().endsWith(ext));
+        const isVideoMime = ALLOWED_VIDEO_MIMES.some((m) => reqMime === m) || reqMime.startsWith('video/');
+        if (!isVideoMime && !isAllowedVideoExt) {
+          return NextResponse.json(
+            { error: 'Unsupported video format. Please upload MP4, WebM, or MOV.' },
+            { status: 400 }
+          );
+        }
+        if (!Number.isFinite(reqSize) || reqSize <= 0) {
+          return NextResponse.json(
+            { error: 'Invalid video file size.' },
+            { status: 400 }
+          );
+        }
+        if (reqSize > MAX_VIDEO_SIZE) {
+          return NextResponse.json(
+            { error: 'Video file size exceeds the 25MB limit.' },
+            { status: 400 }
+          );
+        }
+
+        if (reqProfileId) {
+          const existingProfile = await getProfileByIdOrSlug(reqProfileId);
+          if (existingProfile && existingProfile.userId && existingProfile.userId !== userId) {
+            let hasAccess = false;
+            if (existingProfile.companyId) {
+              const compMember = await getCompanyMemberByUser(existingProfile.companyId, userId);
+              if (compMember && (compMember.role === 'OWNER' || compMember.role === 'ADMIN')) {
+                hasAccess = true;
+              }
+            }
+            if (!hasAccess) {
+              return NextResponse.json(
+                { error: 'Forbidden: You do not have permission to modify this profile.' },
+                { status: 403 }
+              );
+            }
+          }
+        }
+        if (reqCompanyId) {
+          const company = await getCompanyById(reqCompanyId);
+          if (company && company.ownerUserId !== userId) {
+            const compMember = await getCompanyMemberByUser(reqCompanyId, userId);
+            if (!compMember || (compMember.role !== 'OWNER' && compMember.role !== 'ADMIN')) {
+              return NextResponse.json(
+                { error: 'Forbidden: You do not have admin permissions for this company.' },
+                { status: 403 }
+              );
+            }
+          }
+        }
+
+        const ext = getExtension(reqMime, reqName);
+        const safeExt = ALLOWED_VIDEO_EXTENSIONS.includes(ext) ? ext : '.mp4';
+        const signedFilename = `${reqBucket}-${Date.now()}-${Math.random().toString(36).substring(2, 8)}${safeExt}`;
+        const signed = createSignedCloudinaryVideoUploadParams({
+          folder: `users/${userId}/${reqBucket}`,
+          filename: signedFilename
+        });
+
+        if (!signed.success || !signed.uploadUrl || !signed.params) {
+          return NextResponse.json(
+            { error: signed.error || 'Cloudinary storage is not configured for video uploads.' },
+            { status: 500 }
+          );
+        }
+
+        return NextResponse.json({
+          success: true,
+          signed: true,
+          uploadUrl: signed.uploadUrl,
+          params: signed.params,
+          mimeType: reqMime
+        }, { status: 200 });
+      }
+
       const rawData = jsonBody.file || jsonBody.image || jsonBody.dataUrl || jsonBody.avatar || jsonBody.cover;
       const jBucket = jsonBody.bucket || jsonBody.category || jsonBody.type;
       if (jBucket === 'links' || jBucket === 'link' || jBucket === 'social') {
@@ -252,11 +381,16 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      mimeType = (file.type || 'image/jpeg').split(';')[0].trim().toLowerCase() || 'image/jpeg';
+      mimeType = resolveUploadMimeType(file.type, file.name);
       originalName = file.name;
 
+      const isAllowedVideoFileExt = originalName
+        ? ALLOWED_VIDEO_EXTENSIONS.some((ext) => originalName!.toLowerCase().endsWith(ext))
+        : false;
       const isAudio = ALLOWED_AUDIO_MIMES.some(prefix => mimeType.startsWith(prefix));
-      const isVideo = ALLOWED_VIDEO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
+      const isVideo =
+        ALLOWED_VIDEO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix)) ||
+        (mimeType === 'application/octet-stream' && isAllowedVideoFileExt);
       const isDoc = ALLOWED_DOCUMENT_MIMES.some(prefix => mimeType.toLowerCase() === prefix);
       const maxAllowedSize = isVideo ? MAX_VIDEO_SIZE : isDoc ? MAX_DOCUMENT_SIZE : isAudio ? MAX_AUDIO_SIZE : MAX_IMAGE_SIZE;
       const sizeLabel = isVideo ? '25MB' : (isAudio || isDoc) ? '10MB' : '5MB';
@@ -279,8 +413,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const normalizedMime = mimeType.split(';')[0].trim().toLowerCase();
-    mimeType = normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime;
+    const normalizedMime = resolveUploadMimeType(mimeType, originalName);
+    mimeType = normalizedMime;
 
     const isImage = ALLOWED_IMAGE_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
     const isAudio = ALLOWED_AUDIO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
@@ -386,8 +520,8 @@ export async function POST(request: NextRequest) {
     }
 
     if (profileId && field === 'introductionMedia') {
-      const isAudio = ALLOWED_AUDIO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
-      const mediaType = isAudio ? 'voice' : 'video';
+      const isAudioMedia = ALLOWED_AUDIO_MIMES.some(prefix => mimeType.toLowerCase().startsWith(prefix));
+      const mediaType = isAudioMedia ? 'voice' : 'video';
       const persisted = await updateProfile(
         profileId,
         {
@@ -396,7 +530,11 @@ export async function POST(request: NextRequest) {
             url: uploadResult.url,
             provider: 'upload',
             publicId: uploadResult.publicId,
-            duration: 0
+            title: isAudioMedia ? 'Voice Introduction' : 'Video Introduction',
+            duration: 0,
+            embedUrl: '',
+            thumbnailUrl: '',
+            createdAt: new Date().toISOString()
           }
         },
         userId,

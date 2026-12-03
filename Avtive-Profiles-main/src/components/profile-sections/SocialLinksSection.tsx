@@ -306,10 +306,10 @@ export function SocialLinksSection({
                     {getPlatformIcon(item.platform)}
                   </div>
                   <div className="min-w-0 flex-1 text-left">
-                    <p className={`text-xs font-bold ${theme.textPrimary}`}>
+                    <p className={`text-xs font-bold break-words ${theme.textPrimary}`}>
                       {item.label || item.platform}
                     </p>
-                    <p className={`text-[11px] ${theme.textSecondary} truncate font-medium`}>
+                    <p className={`text-[11px] ${theme.textSecondary} break-all leading-snug font-medium`}>
                       {handleText}
                     </p>
                   </div>

@@ -252,7 +252,7 @@ export function CompanyCard({
                   </span>
                 )}
               </div>
-              <p className={`text-[11px] ${theme.textSecondary} truncate mt-0.5 font-medium`}>
+              <p className={`text-[11px] ${theme.textSecondary} break-words leading-snug mt-0.5 font-medium`}>
                 {companyInfo?.tagline || 'Company Profile'}
               </p>
             </div>

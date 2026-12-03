@@ -17,6 +17,20 @@ import {
 } from 'lucide-react';
 import { ContactTagSummary, ShareRecipientAssociation } from '@/types/sharing';
 
+export const SUGGESTED_CONTACT_TAGS: readonly string[] = [
+  'Clients',
+  'Recruiters',
+  'Colleagues',
+  'Friends',
+  'Family',
+  'Mentors',
+  'Investors',
+  'Business Partners',
+  'Customers',
+  'Vendors',
+  'Event Attendees'
+];
+
 export interface RecipientsRefreshPayload {
   recipients: ShareRecipientAssociation[];
   contactTags: ContactTagSummary[];
@@ -63,6 +77,8 @@ export function RecipientPickerModal({
 
   // Persistent contact tag management state
   const [newTagName, setNewTagName] = useState('');
+  const [suggestedTagQuery, setSuggestedTagQuery] = useState('');
+  const [showSuggestedLibrary, setShowSuggestedLibrary] = useState(() => contactTags.length === 0);
   const [isMutatingTags, setIsMutatingTags] = useState(false);
   const [editingTagsForContactId, setEditingTagsForContactId] = useState<string | null>(null);
   const [inlineNewTagByContact, setInlineNewTagByContact] = useState<Record<string, string>>({});
@@ -144,6 +160,73 @@ export function RecipientPickerModal({
       );
     });
   }, [contacts, effectiveTagFilter, searchQuery]);
+
+  const availableSuggestedTags = useMemo(() => {
+    const existingNormalized = new Set(resolvedContactTags.map((t) => t.name.trim().toLowerCase()));
+    const q = suggestedTagQuery.trim().toLowerCase();
+    return SUGGESTED_CONTACT_TAGS.filter((suggestion) => {
+      const norm = suggestion.toLowerCase();
+      if (existingNormalized.has(norm)) return false;
+      if (q && !norm.includes(q)) return false;
+      return true;
+    });
+  }, [resolvedContactTags, suggestedTagQuery]);
+
+  const handleSelectSuggestedTag = async (suggestedName: string) => {
+    const clean = suggestedName.trim();
+    if (!clean || isMutatingTags) return;
+
+    const existing = resolvedContactTags.find(
+      (t) => t.name.trim().toLowerCase() === clean.toLowerCase()
+    );
+    if (existing) {
+      if (draftSelectedIds.length > 0) {
+        await handleAssignOrRemoveTag(draftSelectedIds, existing.name, 'add');
+      } else {
+        setTagFeedback({
+          type: 'error',
+          text: `"${existing.name}" is already in your contact tags.`
+        });
+      }
+      return;
+    }
+
+    setIsMutatingTags(true);
+    setTagFeedback(null);
+    try {
+      const res = await fetch('/api/share/recipients', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: clean,
+          recipientIds: draftSelectedIds
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        onAuthRequired?.();
+        throw new Error(data.error || 'Session expired. Please sign in again.');
+      }
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to add suggested tag.');
+      }
+      applyApiPayload(data);
+      setTagFeedback({
+        type: 'success',
+        text:
+          draftSelectedIds.length > 0
+            ? `Added "${clean}" and tagged ${draftSelectedIds.length} selected contact(s).`
+            : `Added "${clean}" to your personal contact tags.`
+      });
+    } catch (err: unknown) {
+      setTagFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not add suggested tag.'
+      });
+    } finally {
+      setIsMutatingTags(false);
+    }
+  };
 
   const selectedContacts = useMemo(() => {
     const byId = new Map(contacts.map((c) => [c.id, c]));
@@ -583,6 +666,74 @@ export function RecipientPickerModal({
               })}
             </div>
           )}
+
+          {/* Suggested Tags Library (Private personal catalog, never exposed publicly) */}
+          <div className="pt-1 border-t border-zinc-200/80 dark:border-zinc-800/80 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSuggestedLibrary((v) => !v)}
+                aria-expanded={showSuggestedLibrary}
+                data-testid="toggle-suggested-tags-btn"
+                className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Suggested Tags Library</span>
+                {availableSuggestedTags.length > 0 && (
+                  <span className="text-[10px] text-zinc-400 font-mono">
+                    ({availableSuggestedTags.length})
+                  </span>
+                )}
+              </button>
+              <span className="text-[10px] text-zinc-400">
+                Private to you
+              </span>
+            </div>
+
+            {showSuggestedLibrary && (
+              <div data-testid="suggested-tags-library" className="space-y-2">
+                <div className="relative">
+                  <Search className="w-3 h-3 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={suggestedTagQuery}
+                    onChange={(e) => setSuggestedTagQuery(e.target.value)}
+                    placeholder="Filter suggestions (e.g. Clients, Recruiters)..."
+                    aria-label="Filter suggested contact tags"
+                    className="w-full pl-7 pr-3 py-1 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/15 dark:focus:ring-white/20"
+                  />
+                </div>
+
+                {availableSuggestedTags.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableSuggestedTags.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        disabled={isMutatingTags}
+                        onClick={() => handleSelectSuggestedTag(suggestion)}
+                        title={
+                          draftSelectedIds.length > 0
+                            ? `Save & apply "${suggestion}" to ${draftSelectedIds.length} selected contact(s)`
+                            : `Add "${suggestion}" to your contact tags`
+                        }
+                        className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-dashed border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 hover:border-zinc-900 dark:hover:border-white hover:text-zinc-950 dark:hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-45"
+                      >
+                        <Plus className="w-2.5 h-2.5 opacity-70" />
+                        <span>{suggestion}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {suggestedTagQuery.trim()
+                      ? 'No suggested tags match your search.'
+                      : 'All suggested tags are already in your personal tag library.'}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Contact Rows */}

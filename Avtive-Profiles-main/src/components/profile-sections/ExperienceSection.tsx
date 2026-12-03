@@ -369,13 +369,13 @@ export function ExperienceSection({
                   </div>
 
                   {(exp.location || exp.locationType) && (
-                    <p className={`text-[11px] ${theme.textSecondary} font-medium`}>
+                    <p className={`text-[11px] ${theme.textSecondary} font-medium break-words`}>
                       {[exp.location, exp.locationType].filter(Boolean).join(' • ')}
                     </p>
                   )}
 
                   {exp.description && (
-                    <p className={`text-xs ${theme.textSecondary} leading-relaxed pt-1`}>
+                    <p className={`text-xs ${theme.textSecondary} leading-relaxed whitespace-pre-line break-words pt-1`}>
                       {exp.description}
                     </p>
                   )}
